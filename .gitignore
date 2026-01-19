@@ -1,0 +1,58 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+docs/
+
+# Yarn
+yarn-error.log
+yarn-debug.log*
+yarn-debug.log
+.yarn/cache
+.yarn/install-state.gz
+!.yarn/releases/*
+
+# Next.js
+.next/
+
+# Local env files
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Testing
+coverage
+
+# Turbo
+.turbo
+
+# Vercel
+.vercel
+
+# Build Outputs
+.next/
+out/
+build
+dist
+storybook-static/
+
+# Sonar
+.scannerwork/
+
+# Debug
+npm-debug.log*
+
+# Misc
+.DS_Store
+*.pem
+git_secrets.log
+temp/
+.ash/ash_output/
+
+
+# Idea files
+.idea

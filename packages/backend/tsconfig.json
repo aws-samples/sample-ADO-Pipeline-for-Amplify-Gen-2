@@ -1,0 +1,18 @@
+{
+	"extends": "@repo/config-typescript/base.json",
+	"compilerOptions": {
+		"esModuleInterop": true,
+		"allowSyntheticDefaultImports": true,
+		"downlevelIteration": true,
+		"forceConsistentCasingInFileNames": true,
+		"isolatedModules": true,
+		"module": "es2022",
+		"moduleResolution": "bundler",
+		"preserveWatchOutput": true,
+		"skipLibCheck": true,
+		"noEmit": true,
+		"strict": true,
+		"target": "es2022"
+	},
+	"exclude": ["node_modules"]
+}
