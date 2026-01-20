@@ -1,4 +1,4 @@
-import { config } from '@repo/config-eslint/base'
+import { config } from "@repo/eslint-config/base";
 
 /** @type {import("eslint").Linter.Config} */
-export default config
+export default config;
