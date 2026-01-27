@@ -1,0 +1,326 @@
+steps:
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download Next.js app build artifacts"
+      inputs:
+          buildType: "current"
+          artifactName: "next-app-standalone"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download Amplify outputs"
+      inputs:
+          buildType: "current"
+          artifactName: "amplify-outputs"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: AWSShellScript@1
+      displayName: "Configure AWS CLI for Docker ECS deployment"
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "$(awsRegion)"
+          scriptType: "inline"
+          inlineScript: |
+              echo "Configuring AWS CLI for Next.js Docker + ECS deployment"
+              aws sts get-caller-identity
+              echo "ECS Cluster: $(ecsClusterName)"
+              echo "ECS Service: $(ecsServiceName)"
+
+    - script: |
+          # Extract Next.js app
+          mkdir -p $(System.DefaultWorkingDirectory)/apps/next-app
+          cp -r $(System.ArtifactsDirectory)/next-app-standalone/* $(System.DefaultWorkingDirectory)/apps/next-app/
+
+          # Copy Amplify outputs to the app directory
+          cp $(System.ArtifactsDirectory)/amplify-outputs/amplify_outputs.json $(System.DefaultWorkingDirectory)/apps/next-app/
+
+          cd $(System.DefaultWorkingDirectory)/apps/next-app
+
+          # Create Dockerfile for Next.js
+          cat > Dockerfile << 'EOF'
+          FROM node:18-alpine AS base
+
+          # Install dependencies only when needed
+          FROM base AS deps
+          RUN apk add --no-cache libc6-compat
+          WORKDIR /app
+
+          # Install dependencies based on the preferred package manager
+          COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* ./
+          RUN \
+            if [ -f yarn.lock ]; then yarn --frozen-lockfile; \
+            elif [ -f package-lock.json ]; then npm ci; \
+            elif [ -f pnpm-lock.yaml ]; then yarn global add pnpm && pnpm i --frozen-lockfile; \
+            else echo "Lockfile not found." && exit 1; \
+            fi
+
+          # Rebuild the source code only when needed
+          FROM base AS builder
+          WORKDIR /app
+          COPY --from=deps /app/node_modules ./node_modules
+          COPY . .
+
+          # Copy Amplify outputs
+          COPY amplify_outputs.json ./
+
+          ENV NEXT_TELEMETRY_DISABLED 1
+
+          RUN yarn build
+
+          # Production image, copy all the files and run next
+          FROM base AS runner
+          WORKDIR /app
+
+          ENV NODE_ENV production
+          ENV NEXT_TELEMETRY_DISABLED 1
+
+          RUN addgroup --system --gid 1001 nodejs
+          RUN adduser --system --uid 1001 nextjs
+
+          COPY --from=builder /app/public ./public
+
+          # Set the correct permission for prerender cache
+          RUN mkdir .next
+          RUN chown nextjs:nodejs .next
+
+          # Automatically leverage output traces to reduce image size
+          COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+          COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+          COPY --from=builder --chown=nextjs:nodejs /app/amplify_outputs.json ./
+
+          USER nextjs
+
+          EXPOSE 3000
+
+          ENV PORT 3000
+          ENV HOSTNAME "0.0.0.0"
+
+          CMD ["node", "server.js"]
+          EOF
+
+          # Create .dockerignore
+          cat > .dockerignore << 'EOF'
+          Dockerfile
+          .dockerignore
+          .git
+          .gitignore
+          README.md
+          .env*.local
+          .next
+          node_modules
+          EOF
+
+      displayName: "Setup Docker Configuration"
+
+    - script: |
+          cd $(System.DefaultWorkingDirectory)/apps/next-app
+
+          # Build Docker image
+          IMAGE_TAG=$(environmentName)-$(Build.BuildId)
+          ECR_REPOSITORY=$(awsAccountId).dkr.ecr.$(awsRegion).amazonaws.com/$(ecsServiceName)
+
+          echo "Building Docker image..."
+          docker build -t $(ecsServiceName):$IMAGE_TAG .
+          docker tag $(ecsServiceName):$IMAGE_TAG $ECR_REPOSITORY:$IMAGE_TAG
+          docker tag $(ecsServiceName):$IMAGE_TAG $ECR_REPOSITORY:latest
+
+          echo "Docker image built: $ECR_REPOSITORY:$IMAGE_TAG"
+
+      displayName: "Build Docker Image"
+      env:
+          DOCKER_BUILDKIT: 1
+
+    - script: |
+          # Login to ECR
+          echo "Logging into Amazon ECR..."
+          aws ecr get-login-password --region $(awsRegion) | docker login --username AWS --password-stdin $(awsAccountId).dkr.ecr.$(awsRegion).amazonaws.com
+
+          # Create ECR repository if it doesn't exist
+          aws ecr describe-repositories --repository-names $(ecsServiceName) --region $(awsRegion) || \
+          aws ecr create-repository --repository-name $(ecsServiceName) --region $(awsRegion)
+
+          # Push image to ECR
+          IMAGE_TAG=$(environmentName)-$(Build.BuildId)
+          ECR_REPOSITORY=$(awsAccountId).dkr.ecr.$(awsRegion).amazonaws.com/$(ecsServiceName)
+
+          echo "Pushing Docker image to ECR..."
+          docker push $ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REPOSITORY:latest
+
+          echo "✅ Docker image pushed to ECR: $ECR_REPOSITORY:$IMAGE_TAG"
+
+      displayName: "Push Docker Image to ECR"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+
+    - script: |
+          # Create ECS cluster if it doesn't exist
+          echo "Creating ECS cluster if needed..."
+          aws ecs describe-clusters --clusters $(ecsClusterName) --region $(awsRegion) || \
+          aws ecs create-cluster --cluster-name $(ecsClusterName) --region $(awsRegion)
+
+          # Create task definition
+          IMAGE_TAG=$(environmentName)-$(Build.BuildId)
+          ECR_REPOSITORY=$(awsAccountId).dkr.ecr.$(awsRegion).amazonaws.com/$(ecsServiceName)
+
+          cat > task-definition.json << EOF
+          {
+            "family": "$(ecsServiceName)",
+            "networkMode": "awsvpc",
+            "requiresCompatibilities": ["FARGATE"],
+            "cpu": "256",
+            "memory": "512",
+            "executionRoleArn": "arn:aws:iam::$(awsAccountId):role/ecsTaskExecutionRole",
+            "containerDefinitions": [
+              {
+                "name": "$(ecsServiceName)",
+                "image": "$ECR_REPOSITORY:$IMAGE_TAG",
+                "portMappings": [
+                  {
+                    "containerPort": 3000,
+                    "protocol": "tcp"
+                  }
+                ],
+                "essential": true,
+                "logConfiguration": {
+                  "logDriver": "awslogs",
+                  "options": {
+                    "awslogs-group": "/ecs/$(ecsServiceName)",
+                    "awslogs-region": "$(awsRegion)",
+                    "awslogs-stream-prefix": "ecs"
+                  }
+                },
+                "environment": [
+                  {
+                    "name": "NODE_ENV",
+                    "value": "production"
+                  },
+                  {
+                    "name": "PORT",
+                    "value": "3000"
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+
+          # Create CloudWatch log group
+          aws logs create-log-group --log-group-name /ecs/$(ecsServiceName) --region $(awsRegion) || echo "Log group already exists"
+
+          # Register task definition
+          echo "Registering ECS task definition..."
+          TASK_DEFINITION_ARN=$(aws ecs register-task-definition \
+              --cli-input-json file://task-definition.json \
+              --region $(awsRegion) \
+              --query 'taskDefinition.taskDefinitionArn' \
+              --output text)
+
+          echo "Task definition registered: $TASK_DEFINITION_ARN"
+          echo "##vso[task.setvariable variable=taskDefinitionArn]$TASK_DEFINITION_ARN"
+
+      displayName: "Create ECS Task Definition"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+
+    - script: |
+          # Get default VPC and subnets
+          VPC_ID=$(aws ec2 describe-vpcs --filters "Name=is-default,Values=true" --query 'Vpcs[0].VpcId' --output text --region $(awsRegion))
+          SUBNET_IDS=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC_ID" --query 'Subnets[*].SubnetId' --output text --region $(awsRegion))
+
+          # Create security group if it doesn't exist
+          SECURITY_GROUP_ID=$(aws ec2 describe-security-groups \
+              --filters "Name=group-name,Values=$(ecsServiceName)-sg" "Name=vpc-id,Values=$VPC_ID" \
+              --query 'SecurityGroups[0].GroupId' --output text --region $(awsRegion) 2>/dev/null || echo "None")
+
+          if [ "$SECURITY_GROUP_ID" = "None" ] || [ -z "$SECURITY_GROUP_ID" ]; then
+              echo "Creating security group..."
+              SECURITY_GROUP_ID=$(aws ec2 create-security-group \
+                  --group-name $(ecsServiceName)-sg \
+                  --description "Security group for $(ecsServiceName)" \
+                  --vpc-id $VPC_ID \
+                  --region $(awsRegion) \
+                  --query 'GroupId' --output text)
+
+              # Allow inbound HTTP traffic
+              aws ec2 authorize-security-group-ingress \
+                  --group-id $SECURITY_GROUP_ID \
+                  --protocol tcp --port 3000 --cidr 0.0.0.0/0 \
+                  --region $(awsRegion)
+          fi
+
+          # Check if ECS service exists
+          SERVICE_EXISTS=$(aws ecs describe-services \
+              --cluster $(ecsClusterName) \
+              --services $(ecsServiceName) \
+              --region $(awsRegion) \
+              --query 'services[0].serviceName' --output text 2>/dev/null || echo "None")
+
+          if [ "$SERVICE_EXISTS" = "None" ] || [ -z "$SERVICE_EXISTS" ]; then
+              echo "Creating ECS service..."
+              aws ecs create-service \
+                  --cluster $(ecsClusterName) \
+                  --service-name $(ecsServiceName) \
+                  --task-definition $(taskDefinitionArn) \
+                  --desired-count 1 \
+                  --launch-type FARGATE \
+                  --network-configuration "awsvpcConfiguration={subnets=[$SUBNET_IDS],securityGroups=[$SECURITY_GROUP_ID],assignPublicIp=ENABLED}" \
+                  --region $(awsRegion)
+          else
+              echo "Updating existing ECS service..."
+              aws ecs update-service \
+                  --cluster $(ecsClusterName) \
+                  --service $(ecsServiceName) \
+                  --task-definition $(taskDefinitionArn) \
+                  --region $(awsRegion)
+          fi
+
+          echo "✅ ECS service deployed successfully"
+
+      displayName: "Deploy ECS Service"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+
+    - script: |
+          # Wait for service to be stable
+          echo "Waiting for ECS service to stabilize..."
+          aws ecs wait services-stable \
+              --cluster $(ecsClusterName) \
+              --services $(ecsServiceName) \
+              --region $(awsRegion)
+
+          # Get service information
+          echo "=== Next.js Docker + ECS Deployment Summary ==="
+          echo "Environment: $(environmentName)"
+          echo "ECS Cluster: $(ecsClusterName)"
+          echo "ECS Service: $(ecsServiceName)"
+          echo "AWS Account: $(awsAccountId)"
+          echo "Region: $(awsRegion)"
+
+          # Get task public IP
+          TASK_ARN=$(aws ecs list-tasks \
+              --cluster $(ecsClusterName) \
+              --service-name $(ecsServiceName) \
+              --region $(awsRegion) \
+              --query 'taskArns[0]' --output text)
+
+          if [ "$TASK_ARN" != "None" ] && [ ! -z "$TASK_ARN" ]; then
+              PUBLIC_IP=$(aws ecs describe-tasks \
+                  --cluster $(ecsClusterName) \
+                  --tasks $TASK_ARN \
+                  --region $(awsRegion) \
+                  --query 'tasks[0].attachments[0].details[?name==`networkInterfaceId`].value' --output text | xargs -I {} aws ec2 describe-network-interfaces --network-interface-ids {} --region $(awsRegion) --query 'NetworkInterfaces[0].Association.PublicIp' --output text)
+
+              if [ ! -z "$PUBLIC_IP" ] && [ "$PUBLIC_IP" != "None" ]; then
+                  echo "Application URL: http://$PUBLIC_IP:3000"
+              else
+                  echo "⚠️  Public IP not available yet. Service may still be starting."
+              fi
+          else
+              echo "⚠️  No running tasks found. Check ECS console for service status."
+          fi
+
+          echo "💡 Monitor deployment: https://console.aws.amazon.com/ecs/home?region=$(awsRegion)#/clusters/$(ecsClusterName)/services/$(ecsServiceName)/details"
+
+      displayName: "Verify ECS Deployment"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)

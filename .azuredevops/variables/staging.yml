@@ -1,0 +1,19 @@
+variables:
+    - name: environmentName
+      value: "staging"
+    - name: awsAccountId
+      value: "$(AWS_ACCOUNT_ID_STAGING)"
+    - name: amplifyAppName
+      value: "azure-pipeline-amplify-gen-2-staging"
+    - name: s3BucketName
+      value: "azure-pipeline-amplify-gen-2-staging"
+    - name: cloudFrontDistributionId
+      value: "$(CLOUDFRONT_DISTRIBUTION_ID_STAGING)"
+    - name: ecsClusterName
+      value: "azure-pipeline-amplify-gen-2-staging"
+    - name: ecsServiceName
+      value: "azure-pipeline-amplify-gen-2-staging"
+    - name: cdkStackName
+      value: "azure-pipeline-amplify-gen-2-staging"
+    - name: sstAppName
+      value: "azure-pipeline-amplify-gen-2-staging"

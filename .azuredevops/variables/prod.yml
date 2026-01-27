@@ -1,0 +1,19 @@
+variables:
+    - name: environmentName
+      value: "prod"
+    - name: awsAccountId
+      value: "$(AWS_ACCOUNT_ID_PROD)"
+    - name: amplifyAppName
+      value: "azure-pipeline-amplify-gen-2-prod"
+    - name: s3BucketName
+      value: "azure-pipeline-amplify-gen-2-prod"
+    - name: cloudFrontDistributionId
+      value: "$(CLOUDFRONT_DISTRIBUTION_ID_PROD)"
+    - name: ecsClusterName
+      value: "azure-pipeline-amplify-gen-2-prod"
+    - name: ecsServiceName
+      value: "azure-pipeline-amplify-gen-2-prod"
+    - name: cdkStackName
+      value: "azure-pipeline-amplify-gen-2-prod"
+    - name: sstAppName
+      value: "azure-pipeline-amplify-gen-2-prod"

@@ -1,0 +1,136 @@
+trigger:
+    branches:
+        include:
+            - dev
+            - staging
+            - prod
+            - main
+
+pr:
+    branches:
+        include:
+            - dev
+            - staging
+            - prod
+            - main
+
+parameters:
+    - name: frontendDeploymentStrategy
+      displayName: "Frontend Deployment Strategy"
+      type: string
+      default: "react-s3-cloudfront"
+      values:
+          - "react-s3-cloudfront"
+          - "nextjs-sst"
+          - "nextjs-opennext-cdk"
+          - "nextjs-docker-ecs"
+          - "skip-frontend"
+
+    - name: deployBackend
+      displayName: "Deploy Amplify Backend"
+      type: boolean
+      default: true
+
+    - name: runTests
+      displayName: "Run Tests"
+      type: boolean
+      default: true
+
+variables:
+    - name: nodeVersion
+      value: "20.x"
+    - name: yarnVersion
+      value: "4.12.0"
+    - name: awsRegion
+      value: "us-east-1"
+    # Environment-specific variables will be loaded based on branch
+    - ${{ if eq(variables['Build.SourceBranchName'], 'dev') }}:
+          - template: variables/dev.yml
+    - ${{ if eq(variables['Build.SourceBranchName'], 'staging') }}:
+          - template: variables/staging.yml
+    - ${{ if eq(variables['Build.SourceBranchName'], 'prod') }}:
+          - template: variables/prod.yml
+    - ${{ if eq(variables['Build.SourceBranchName'], 'main') }}:
+          - template: variables/dev.yml
+
+pool:
+    vmImage: "ubuntu-latest"
+
+stages:
+    - stage: Build
+      displayName: "Build and Test"
+      jobs:
+          - job: BuildAndTest
+            displayName: "Build and Test Monorepo"
+            steps:
+                - template: templates/build/setup-build.yml
+
+                - ${{ if eq(parameters.runTests, true) }}:
+                      - template: templates/build/run-tests.yml
+
+                - template: templates/build/create-artifacts.yml
+
+    - ${{ if eq(parameters.deployBackend, true) }}:
+          - stage: DeployBackend
+            displayName: "Deploy Amplify Backend"
+            dependsOn: Build
+            condition: succeeded()
+            jobs:
+                - deployment: DeployAmplifyBackend
+                  displayName: "Deploy Amplify Backend"
+                  environment: $(environmentName)
+                  strategy:
+                      runOnce:
+                          deploy:
+                              steps:
+                                  - template: templates/backend/amplify-deploy.yml
+                                  - template: templates/backend/generate-outputs.yml
+
+    - ${{ if ne(parameters.frontendDeploymentStrategy, 'skip-frontend') }}:
+          - stage: DeployFrontend
+            displayName: "Deploy Frontend Applications"
+            dependsOn:
+                - Build
+                - ${{ if eq(parameters.deployBackend, true) }}:
+                      - DeployBackend
+            condition: succeeded()
+            jobs:
+                - ${{ if eq(parameters.frontendDeploymentStrategy, 'react-s3-cloudfront') }}:
+                      - deployment: DeployReactApp
+                        displayName: "Deploy React App to S3 + CloudFront"
+                        environment: $(environmentName)
+                        strategy:
+                            runOnce:
+                                deploy:
+                                    steps:
+                                        - template: templates/frontend/react-s3-cloudfront.yml
+
+                - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-sst') }}:
+                      - deployment: DeployNextJSST
+                        displayName: "Deploy Next.js App with SST"
+                        environment: $(environmentName)
+                        strategy:
+                            runOnce:
+                                deploy:
+                                    steps:
+                                        - template: templates/frontend/nextjs-sst.yml
+
+                - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-opennext-cdk') }}:
+                      - deployment: DeployNextJSOpenNext
+                        displayName: "Deploy Next.js App with OpenNext + CDK"
+                        environment: $(environmentName)
+                        strategy:
+                            runOnce:
+                                deploy:
+                                    steps:
+                                        - template: templates/frontend/nextjs-opennext-cdk.yml
+
+                - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-docker-ecs') }}:
+                      - deployment: DeployNextJSDocker
+                        displayName: "Deploy Next.js App with Docker + ECS"
+                        environment: $(environmentName)
+                        strategy:
+                            runOnce:
+                                deploy:
+                                    steps:
+                                        - template: templates/frontend/nextjs-docker-ecs.yml

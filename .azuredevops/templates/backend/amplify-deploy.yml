@@ -1,0 +1,69 @@
+steps:
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download source code artifacts"
+      inputs:
+          buildType: "current"
+          artifactName: "source-code"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: ExtractFiles@1
+      displayName: "Extract source code"
+      inputs:
+          archiveFilePatterns: "$(System.ArtifactsDirectory)/source-code/**"
+          destinationFolder: "$(System.DefaultWorkingDirectory)"
+          cleanDestinationFolder: true
+
+    - task: AWSShellScript@1
+      displayName: "Configure AWS CLI"
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "$(awsRegion)"
+          scriptType: "inline"
+          inlineScript: |
+              echo "Configuring AWS CLI for $(environmentName) environment"
+              aws sts get-caller-identity
+              echo "AWS Account ID: $(awsAccountId)"
+              echo "AWS Region: $(awsRegion)"
+
+    - script: |
+          cd packages/backend
+          npm install -g @aws-amplify/cli
+
+          # Install local dependencies
+          yarn install
+
+          # Set up Amplify configuration
+          export AMPLIFY_APPID=$(amplifyAppName)
+          export AWS_REGION=$(awsRegion)
+
+          echo "Deploying Amplify backend for environment: $(environmentName)"
+          echo "Amplify App Name: $(amplifyAppName)"
+
+          # Check if Amplify app exists, if not create it
+          if ! aws amplify get-app --app-id $(amplifyAppName) 2>/dev/null; then
+              echo "Creating new Amplify app: $(amplifyAppName)"
+              npx ampx generate outputs --branch main
+          else
+              echo "Updating existing Amplify app: $(amplifyAppName)"
+          fi
+
+          # Deploy the backend
+          npx ampx deploy --branch main
+      displayName: "Deploy Amplify Backend"
+      env:
+          AWS_REGION: $(awsRegion)
+          AMPLIFY_APPID: $(amplifyAppName)
+
+    - script: |
+          cd packages/backend
+
+          # Verify deployment
+          echo "Verifying Amplify deployment..."
+          aws amplify list-apps --region $(awsRegion)
+
+          # List backend resources
+          echo "Listing backend resources..."
+          npx ampx list
+      displayName: "Verify Amplify Deployment"
+      env:
+          AWS_REGION: $(awsRegion)

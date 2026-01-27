@@ -1,0 +1,124 @@
+steps:
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download Next.js app build artifacts"
+      inputs:
+          buildType: "current"
+          artifactName: "next-app-standalone"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download Amplify outputs"
+      inputs:
+          buildType: "current"
+          artifactName: "amplify-outputs"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: AWSShellScript@1
+      displayName: "Configure AWS CLI for SST deployment"
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "$(awsRegion)"
+          scriptType: "inline"
+          inlineScript: |
+              echo "Configuring AWS CLI for Next.js SST deployment"
+              aws sts get-caller-identity
+              echo "SST App: $(sstAppName)"
+
+    - script: |
+          # Extract Next.js app
+          mkdir -p $(System.DefaultWorkingDirectory)/apps/next-app
+          cp -r $(System.ArtifactsDirectory)/next-app-standalone/* $(System.DefaultWorkingDirectory)/apps/next-app/
+
+          # Copy Amplify outputs
+          cp $(System.ArtifactsDirectory)/amplify-outputs/amplify_outputs.json $(System.DefaultWorkingDirectory)/apps/next-app/
+
+          cd $(System.DefaultWorkingDirectory)/apps/next-app
+
+          # Install SST
+          npm install -g sst@latest
+
+          # Initialize SST if not already initialized
+          if [ ! -f "sst.config.ts" ]; then
+              echo "Initializing SST configuration..."
+              cat > sst.config.ts << 'EOF'
+          /// <reference path="./.sst/platform/config.d.ts" />
+
+          export default $config({
+            app(input) {
+              return {
+                name: "$(sstAppName)",
+                removal: input?.stage === "production" ? "retain" : "remove",
+                home: "aws",
+              };
+            },
+            async run() {
+              const vpc = new sst.aws.Vpc("MyVpc", { bastion: true });
+              
+              new sst.aws.Nextjs("MyNextjsApp", {
+                vpc,
+                domain: {
+                  name: process.env.CUSTOM_DOMAIN || undefined,
+                },
+                environment: {
+                  NEXT_PUBLIC_AMPLIFY_OUTPUTS: await $util.jsonStringify(
+                    JSON.parse(await $util.asset.text("./amplify_outputs.json"))
+                  ),
+                },
+              });
+            },
+          });
+          EOF
+          fi
+
+          # Create package.json if needed for SST
+          if [ ! -f "package.json" ] || ! grep -q '"sst"' package.json; then
+              echo "Adding SST to package.json..."
+              npm init -y
+              npm install sst@latest
+          fi
+
+      displayName: "Setup SST Configuration"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+
+    - script: |
+          cd $(System.DefaultWorkingDirectory)/apps/next-app
+
+          # Set SST stage based on environment
+          export SST_STAGE=$(environmentName)
+
+          echo "Deploying Next.js app with SST..."
+          echo "Stage: $SST_STAGE"
+          echo "App Name: $(sstAppName)"
+
+          # Deploy with SST
+          npx sst deploy --stage $SST_STAGE
+
+          # Get deployment information
+          echo "=== SST Deployment Information ==="
+          npx sst list --stage $SST_STAGE
+
+      displayName: "Deploy Next.js with SST"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+          SST_STAGE: $(environmentName)
+
+    - script: |
+          cd $(System.DefaultWorkingDirectory)/apps/next-app
+
+          # Display deployment summary
+          echo "=== Next.js SST Deployment Summary ==="
+          echo "Environment: $(environmentName)"
+          echo "SST Stage: $(environmentName)"
+          echo "App Name: $(sstAppName)"
+          echo "Region: $(awsRegion)"
+
+          # Try to get the deployed URL
+          if command -v sst &> /dev/null; then
+              echo "Getting deployment URL..."
+              npx sst list --stage $(environmentName) | grep -i url || echo "URL not available in output"
+          fi
+
+      displayName: "Display SST Deployment Summary"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)

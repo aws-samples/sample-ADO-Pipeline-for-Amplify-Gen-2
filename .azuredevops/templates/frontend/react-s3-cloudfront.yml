@@ -1,0 +1,113 @@
+steps:
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download React app build artifacts"
+      inputs:
+          buildType: "current"
+          artifactName: "react-app-dist"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: DownloadBuildArtifacts@1
+      displayName: "Download Amplify outputs"
+      inputs:
+          buildType: "current"
+          artifactName: "amplify-outputs"
+          downloadPath: "$(System.ArtifactsDirectory)"
+
+    - task: AWSShellScript@1
+      displayName: "Configure AWS CLI for frontend deployment"
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "$(awsRegion)"
+          scriptType: "inline"
+          inlineScript: |
+              echo "Configuring AWS CLI for React frontend deployment"
+              aws sts get-caller-identity
+              echo "S3 Bucket: $(s3BucketName)"
+
+    - script: |
+          # Copy Amplify outputs to React build directory
+          mkdir -p $(System.ArtifactsDirectory)/react-app-dist/
+          cp $(System.ArtifactsDirectory)/amplify-outputs/amplify_outputs.json $(System.ArtifactsDirectory)/react-app-dist/
+
+          # Create S3 bucket if it doesn't exist
+          echo "Creating S3 bucket: $(s3BucketName)"
+          aws s3 mb s3://$(s3BucketName) --region $(awsRegion) || echo "Bucket already exists"
+
+          # Configure bucket for static website hosting
+          aws s3 website s3://$(s3BucketName) \
+              --index-document index.html \
+              --error-document error.html
+
+          # Set bucket policy for public read access
+          cat > /tmp/bucket-policy.json << EOF
+          {
+              "Version": "2012-10-17",
+              "Statement": [
+                  {
+                      "Sid": "PublicReadGetObject",
+                      "Effect": "Allow",
+                      "Principal": "*",
+                      "Action": "s3:GetObject",
+                      "Resource": "arn:aws:s3:::$(s3BucketName)/*"
+                  }
+              ]
+          }
+          EOF
+
+          aws s3api put-bucket-policy \
+              --bucket $(s3BucketName) \
+              --policy file:///tmp/bucket-policy.json
+
+      displayName: "Setup S3 bucket for static hosting"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+
+    - script: |
+          # Sync React app to S3
+          echo "Deploying React app to S3..."
+          aws s3 sync $(System.ArtifactsDirectory)/react-app-dist/ s3://$(s3BucketName) \
+              --delete \
+              --cache-control "public,max-age=31536000" \
+              --exclude "*.html" \
+              --exclude "amplify_outputs.json"
+
+          # Upload HTML files with different cache control
+          aws s3 sync $(System.ArtifactsDirectory)/react-app-dist/ s3://$(s3BucketName) \
+              --cache-control "public,max-age=0,must-revalidate" \
+              --include "*.html" \
+              --exclude "*"
+
+          echo "✅ React app deployed to S3: $(s3BucketName)"
+          echo "Website URL: http://$(s3BucketName).s3-website-$(awsRegion).amazonaws.com"
+
+      displayName: "Deploy React app to S3"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
+
+    - script: |
+          # Check if CloudFront distribution exists
+          if [ ! -z "$(cloudFrontDistributionId)" ] && [ "$(cloudFrontDistributionId)" != "" ]; then
+              echo "Invalidating CloudFront distribution: $(cloudFrontDistributionId)"
+              aws cloudfront create-invalidation \
+                  --distribution-id $(cloudFrontDistributionId) \
+                  --paths "/*"
+              echo "✅ CloudFront invalidation created"
+          else
+              echo "⚠️  No CloudFront distribution ID configured. Skipping invalidation."
+              echo "💡 To set up CloudFront, create a distribution pointing to the S3 website endpoint:"
+              echo "    Origin: $(s3BucketName).s3-website-$(awsRegion).amazonaws.com"
+              echo "    Then set CLOUDFRONT_DISTRIBUTION_ID_$(environmentName) variable in Azure DevOps"
+          fi
+
+          # Display deployment summary
+          echo "=== React App Deployment Summary ==="
+          echo "Environment: $(environmentName)"
+          echo "S3 Bucket: $(s3BucketName)"
+          echo "S3 Website URL: http://$(s3BucketName).s3-website-$(awsRegion).amazonaws.com"
+          if [ ! -z "$(cloudFrontDistributionId)" ]; then
+              echo "CloudFront Distribution: $(cloudFrontDistributionId)"
+          fi
+
+      displayName: "Configure CloudFront (optional)"
+      env:
+          AWS_DEFAULT_REGION: $(awsRegion)
