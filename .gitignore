@@ -37,6 +37,7 @@ coverage
 .next/
 out/
 build
+!.azuredevops/templates/build
 dist
 storybook-static/
 
