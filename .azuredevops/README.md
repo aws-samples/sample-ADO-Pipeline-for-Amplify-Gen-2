@@ -15,15 +15,42 @@ Monorepo Structure:
 └── .azuredevops/           # Pipeline configuration
 ```
 
+### Pipeline Structure
+
+The pipeline follows the CI/CD pattern from the customer engagement. Security scan and CI run in parallel, CD depends on CI:
+
+```
+┌─────────────────┐   ┌──────────────────────────────────┐
+│ Security Scan   │   │ CI Stage                         │
+│ (ASH - parallel)│   │  checkout → install → ampx deploy│
+│ dependsOn: []   │   │  → publish amplify_outputs.json  │
+└─────────────────┘   └──────────────┬───────────────────┘
+                                     │ artifact
+                                     ▼
+                      ┌──────────────────────────────────┐
+                      │ CD Stage                         │
+                      │  unit tests → frontend deploy    │
+                      │  (strategy-based)                │
+                      └──────────────────────────────────┘
+```
+
+- **Security Scan**: ASH scan runs in parallel with CI (both `dependsOn: []`). Publishes JUnit results and security report artifacts.
+- **CI Stage**: Single job — checkout → install packages → deploy Amplify backend via `ampx pipeline-deploy` → publish `amplify_outputs.json` as artifact.
+- **CD Stage**: Depends on CI. Runs unit tests, then deploys the frontend using the selected strategy.
+
+For the **Next.js (SST)** strategy, the CD stage follows the process defined in [DEPLOYMENT.md](DEPLOYMENT.md): download outputs → build UI + Next.js → fetch ACM certificate → `yarn deploy --stage <env>`.
+
 ## 🚀 Pipeline Features
 
+- **CI/CD structure with parallel security scan**: SecurityScan ‖ CI → CD
 - **Branch-based deployments**: `dev`, `staging`, `prod` branches → corresponding AWS accounts
 - **Multiple frontend deployment options**:
     - React SSG → CloudFront + S3
-    - Next.js → SST (Serverless Stack)
+    - Next.js → SST (Serverless Stack) — follows [DEPLOYMENT.md](DEPLOYMENT.md) process
     - Next.js → OpenNext + CDK
     - Next.js → Docker + ECS
-- **Amplify Gen 2 backend deployment** with automatic outputs generation
+- **Amplify Gen 2 backend deployment** via `ampx pipeline-deploy`
+- **ASH security scanning** with JUnit reporting
 - **Turbo-powered monorepo builds** with intelligent caching
 - **Environment-specific configurations** and variables
 - **Conditional deployments** based on pipeline parameters
@@ -104,24 +131,24 @@ You can manually trigger the pipeline with custom parameters through the Azure D
 
 ```
 .azuredevops/
-├── azure-pipelines.yml           # Main pipeline configuration
+├── azure-pipelines.yml           # Main pipeline — SecurityScan ‖ CI → CD
+├── DEPLOYMENT.md                 # Detailed deployment process for Amplify + Next.js (SST)
 ├── variables/                    # Environment-specific variables
 │   ├── dev.yml
 │   ├── staging.yml
 │   └── prod.yml
-└── templates/                    # Reusable pipeline templates
+└── templates/
     ├── build/                    # Build and test templates
-    │   ├── setup-build.yml
-    │   ├── run-tests.yml
-    │   └── create-artifacts.yml
-    ├── backend/                  # Amplify backend templates
-    │   ├── amplify-deploy.yml
-    │   └── generate-outputs.yml
-    └── frontend/                 # Frontend deployment templates
-        ├── react-s3-cloudfront.yml
-        ├── nextjs-sst.yml
-        ├── nextjs-opennext-cdk.yml
-        └── nextjs-docker-ecs.yml
+    │   ├── setup-build.yml       # Node.js setup, Yarn install, caching
+    │   ├── run-tests.yml         # Lint, type-check, unit tests
+    │   └── create-artifacts.yml  # Build all packages, publish artifacts
+    ├── backend/
+    │   └── amplify-deploy.yml    # Deploy Amplify backend + publish amplify_outputs.json
+    └── frontend/                 # Frontend deployment templates (CD stage)
+        ├── react-s3-cloudfront.yml   # React → S3 + CloudFront
+        ├── nextjs-sst.yml            # Next.js → SST (follows DEPLOYMENT.md)
+        ├── nextjs-opennext-cdk.yml   # Next.js → OpenNext + CDK
+        └── nextjs-docker-ecs.yml     # Next.js → Docker + ECS
 ```
 
 ## 🔧 Configuration
@@ -133,12 +160,13 @@ Each environment file (`.azuredevops/variables/{env}.yml`) contains:
 - `environmentName`: Environment identifier
 - `awsAccountId`: Target AWS account ID
 - `amplifyAppName`: Amplify application name
-- `s3BucketName`: S3 bucket for static hosting
-- `cloudFrontDistributionId`: CloudFront distribution ID (optional)
-- `ecsClusterName`: ECS cluster name
-- `ecsServiceName`: ECS service name
-- `cdkStackName`: CDK stack name
-- `sstAppName`: SST application name
+- `s3BucketName`: S3 bucket for static hosting (React strategy)
+- `cloudFrontDistributionId`: CloudFront distribution ID (React strategy, optional)
+- `ecsClusterName`: ECS cluster name (Docker strategy)
+- `ecsServiceName`: ECS service name (Docker strategy)
+- `cdkStackName`: CDK stack name (OpenNext strategy)
+- `sstAppName`: SST application name (SST strategy)
+- `sstDomainName`: Custom domain for SST deployment (SST strategy, optional — leave empty to skip)
 
 ### Customization
 

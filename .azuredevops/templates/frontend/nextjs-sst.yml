@@ -1,124 +1,129 @@
+# ──────────────────────────────────────────────────────────────
+# CD Steps — Next.js Frontend Deployment via SST
+#
+# Follows the deployment process from the customer engagement:
+#   1. Checkout repo + install dependencies
+#   2. Download amplify_outputs.json artifact from CI stage
+#   3. Build shared UI packages + Next.js app
+#   4. Fetch ACM certificate ARN from us-east-1 (by environment)
+#   5. Deploy via SST (yarn deploy --stage <env>)
+#
+# SST provisions: CloudFront + Lambda (SSR) + S3 (static assets)
+# ──────────────────────────────────────────────────────────────
+
 steps:
-    - task: DownloadBuildArtifacts@1
-      displayName: "Download Next.js app build artifacts"
-      inputs:
-          buildType: "current"
-          artifactName: "next-app-standalone"
-          downloadPath: "$(System.ArtifactsDirectory)"
+    # ── 1. Checkout ─────────────────────────────────────────────
+    - checkout: self
+      fetchDepth: 0
+      persistCredentials: true
 
+    # ── 2. Install dependencies ─────────────────────────────────
+    - template: ../build/setup-build.yml
+
+    # ── 3. Download amplify_outputs.json from CI stage ──────────
     - task: DownloadBuildArtifacts@1
-      displayName: "Download Amplify outputs"
+      displayName: "Download amplify_outputs.json"
       inputs:
           buildType: "current"
+          downloadType: "single"
           artifactName: "amplify-outputs"
-          downloadPath: "$(System.ArtifactsDirectory)"
+          downloadPath: "$(System.DefaultWorkingDirectory)/packages/backend"
 
+    - script: |
+          mv $(System.DefaultWorkingDirectory)/packages/backend/amplify-outputs/amplify_outputs.json \
+             $(System.DefaultWorkingDirectory)/packages/backend/amplify_outputs.json
+          echo "amplify_outputs.json placed at packages/backend/amplify_outputs.json"
+      displayName: "Place amplify_outputs.json"
+
+    # ── 4. Build shared UI packages + Next.js app ───────────────
+    - script: |
+          echo "=== Running build process ==="
+          yarn workspace @repo/ui build
+          yarn workspace next-app build
+      displayName: "Build UI packages and Next.js app"
+      env:
+          NEXT_PUBLIC_AWS_REGION: $(NEXT_PUBLIC_AWS_REGION)
+
+    # ── 5. Fetch ACM certificate ARN from us-east-1 ─────────────
     - task: AWSShellScript@1
-      displayName: "Configure AWS CLI for SST deployment"
+      name: FetchCertificateARN
+      displayName: "Fetch ACM Certificate ARN"
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "us-east-1"
+          scriptType: inline
+          inlineScript: |
+              # Resolve domain name based on environment
+              if [ "$(environmentName)" == "prod" ]; then
+                  DOMAIN_NAME="portal.domain.com"
+              elif [ "$(environmentName)" == "staging" ]; then
+                  DOMAIN_NAME="stg-portal.domain.com"
+              else
+                  DOMAIN_NAME="dev-portal.domain.com"
+              fi
+
+              echo "Looking for certificate for domain: $DOMAIN_NAME"
+
+              # CloudFront requires certificates from us-east-1
+              CERTIFICATE_ARN=$(aws acm list-certificates --region us-east-1 \
+                  --query "CertificateSummaryList[?DomainName=='$DOMAIN_NAME'] | sort_by(@, &NotAfter)[-1].CertificateArn" \
+                  --output text)
+
+              if [ -z "$CERTIFICATE_ARN" ] || [ "$CERTIFICATE_ARN" == "None" ]; then
+                  echo "No certificate found for domain $DOMAIN_NAME"
+
+                  # Fail for non-dev environments where a custom domain is expected
+                  if [ "$(environmentName)" == "prod" ] || [ "$(environmentName)" == "staging" ]; then
+                      echo "##vso[task.logissue type=error]Certificate not found for $DOMAIN_NAME"
+                      exit 1
+                  else
+                      echo "Continuing deployment without custom domain for $(environmentName)"
+                      CERTIFICATE_ARN=""
+                  fi
+              else
+                  echo "Certificate ARN: $CERTIFICATE_ARN"
+              fi
+
+              echo "##vso[task.setvariable variable=CERTIFICATE_ARN]$CERTIFICATE_ARN"
+
+    # ── 6. Remove preinstalled Pulumi from runner image ─────────
+    #    SST Ion uses its own Pulumi; the preinstalled version
+    #    on the Azure agent image can cause conflicts.
+    - script: sudo rm -f /usr/local/bin/pulumi-language-nodejs
+      displayName: "Remove preinstalled Pulumi (workaround)"
+
+    # ── 7. Deploy with SST ──────────────────────────────────────
+    - task: AWSShellScript@1
+      name: DeployNextJS
+      displayName: "Deploy Next.js with SST"
       inputs:
           awsCredentials: "AWS-$(environmentName)"
           regionName: "$(awsRegion)"
-          scriptType: "inline"
+          scriptType: inline
+          workingDirectory: "apps/next-app"
           inlineScript: |
-              echo "Configuring AWS CLI for Next.js SST deployment"
-              aws sts get-caller-identity
-              echo "SST App: $(sstAppName)"
+              echo "=== SST Deployment ==="
+              echo "Environment: $(environmentName)"
+              echo "Region:      $(awsRegion)"
+              echo "Cert ARN:    $(CERTIFICATE_ARN)"
 
+              # Export certificate ARN so sst.config.ts can read it
+              export CERTIFICATE_ARN="$(CERTIFICATE_ARN)"
+
+              yarn deploy --stage $(environmentName)
+
+    # ── 8. Deployment summary ───────────────────────────────────
     - script: |
-          # Extract Next.js app
-          mkdir -p $(System.DefaultWorkingDirectory)/apps/next-app
-          cp -r $(System.ArtifactsDirectory)/next-app-standalone/* $(System.DefaultWorkingDirectory)/apps/next-app/
-
-          # Copy Amplify outputs
-          cp $(System.ArtifactsDirectory)/amplify-outputs/amplify_outputs.json $(System.DefaultWorkingDirectory)/apps/next-app/
-
-          cd $(System.DefaultWorkingDirectory)/apps/next-app
-
-          # Install SST
-          npm install -g sst@latest
-
-          # Initialize SST if not already initialized
-          if [ ! -f "sst.config.ts" ]; then
-              echo "Initializing SST configuration..."
-              cat > sst.config.ts << 'EOF'
-          /// <reference path="./.sst/platform/config.d.ts" />
-
-          export default $config({
-            app(input) {
-              return {
-                name: "$(sstAppName)",
-                removal: input?.stage === "production" ? "retain" : "remove",
-                home: "aws",
-              };
-            },
-            async run() {
-              const vpc = new sst.aws.Vpc("MyVpc", { bastion: true });
-              
-              new sst.aws.Nextjs("MyNextjsApp", {
-                vpc,
-                domain: {
-                  name: process.env.CUSTOM_DOMAIN || undefined,
-                },
-                environment: {
-                  NEXT_PUBLIC_AMPLIFY_OUTPUTS: await $util.jsonStringify(
-                    JSON.parse(await $util.asset.text("./amplify_outputs.json"))
-                  ),
-                },
-              });
-            },
-          });
-          EOF
-          fi
-
-          # Create package.json if needed for SST
-          if [ ! -f "package.json" ] || ! grep -q '"sst"' package.json; then
-              echo "Adding SST to package.json..."
-              npm init -y
-              npm install sst@latest
-          fi
-
-      displayName: "Setup SST Configuration"
-      env:
-          AWS_DEFAULT_REGION: $(awsRegion)
-
-    - script: |
-          cd $(System.DefaultWorkingDirectory)/apps/next-app
-
-          # Set SST stage based on environment
-          export SST_STAGE=$(environmentName)
-
-          echo "Deploying Next.js app with SST..."
-          echo "Stage: $SST_STAGE"
-          echo "App Name: $(sstAppName)"
-
-          # Deploy with SST
-          npx sst deploy --stage $SST_STAGE
-
-          # Get deployment information
-          echo "=== SST Deployment Information ==="
-          npx sst list --stage $SST_STAGE
-
-      displayName: "Deploy Next.js with SST"
-      env:
-          AWS_DEFAULT_REGION: $(awsRegion)
-          SST_STAGE: $(environmentName)
-
-    - script: |
-          cd $(System.DefaultWorkingDirectory)/apps/next-app
-
-          # Display deployment summary
           echo "=== Next.js SST Deployment Summary ==="
           echo "Environment: $(environmentName)"
-          echo "SST Stage: $(environmentName)"
-          echo "App Name: $(sstAppName)"
-          echo "Region: $(awsRegion)"
+          echo "Region:      $(awsRegion)"
 
-          # Try to get the deployed URL
-          if command -v sst &> /dev/null; then
-              echo "Getting deployment URL..."
-              npx sst list --stage $(environmentName) | grep -i url || echo "URL not available in output"
+          if [ -n "$(CERTIFICATE_ARN)" ]; then
+              echo "Certificate: $(CERTIFICATE_ARN)"
+              echo ""
+              echo "If this is the first deployment, create a CNAME record pointing"
+              echo "your domain to the CloudFront distribution URL from the deploy output."
+          else
+              echo "No custom domain configured. Access the app via the CloudFront URL above."
           fi
-
-      displayName: "Display SST Deployment Summary"
-      env:
-          AWS_DEFAULT_REGION: $(awsRegion)
+      displayName: "Display Deployment Summary"

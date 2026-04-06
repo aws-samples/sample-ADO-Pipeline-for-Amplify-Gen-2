@@ -1,3 +1,22 @@
+# ──────────────────────────────────────────────────────────────
+# Azure DevOps Pipeline — Amplify Gen 2 Full-Stack Deployment
+#
+# Structure (mirrors the customer engagement pattern):
+#
+#   ┌─────────────────┐   ┌──────────────────────────────────┐
+#   │ Security Scan   │   │ CI Stage                         │
+#   │ (ASH - parallel)│   │  checkout → install → ampx deploy│
+#   │ dependsOn: []   │   │  → publish amplify_outputs.json  │
+#   └─────────────────┘   └──────────────┬───────────────────┘
+#                                        │ artifact
+#                                        ▼
+#                         ┌──────────────────────────────────┐
+#                         │ CD Stage                         │
+#                         │  tests → frontend deploy         │
+#                         │  (strategy-based)                │
+#                         └──────────────────────────────────┘
+# ──────────────────────────────────────────────────────────────
+
 trigger:
     branches:
         include:
@@ -38,12 +57,12 @@ parameters:
 
 variables:
     - name: nodeVersion
-      value: "20.x"
+      value: "22.x"
     - name: yarnVersion
       value: "4.12.0"
     - name: awsRegion
       value: "us-east-1"
-    # Environment-specific variables will be loaded based on branch
+    # Environment-specific variables loaded based on branch
     - ${{ if eq(variables['Build.SourceBranchName'], 'dev') }}:
           - template: variables/dev.yml
     - ${{ if eq(variables['Build.SourceBranchName'], 'staging') }}:
@@ -57,47 +76,120 @@ pool:
     vmImage: "ubuntu-latest"
 
 stages:
-    - stage: Build
-      displayName: "Build and Test"
+    # ──────────────────────────────────────────────────────────
+    # Security Scan — runs in parallel with CI (dependsOn: [])
+    # ──────────────────────────────────────────────────────────
+    - stage: SecurityScan
+      displayName: "Security Scan (ASH)"
+      dependsOn: []
       jobs:
-          - job: BuildAndTest
-            displayName: "Build and Test Monorepo"
+          - job: ASHScan
+            displayName: "Run ASH Security Scan"
             steps:
+                - checkout: self
+                  fetchDepth: 0
+                  persistCredentials: true
+
                 - template: templates/build/setup-build.yml
 
-                - ${{ if eq(parameters.runTests, true) }}:
-                      - template: templates/build/run-tests.yml
+                - task: UsePythonVersion@0
+                  displayName: "Setup Python 3.10"
+                  inputs:
+                      versionSpec: "3.10"
+                      addToPath: true
 
-                - template: templates/build/create-artifacts.yml
+                - task: Bash@3
+                  displayName: "Install ASH"
+                  inputs:
+                      targetType: "inline"
+                      script: |
+                          set -e
+                          echo "Installing Automated Security Helper..."
+                          pip install git+https://github.com/awslabs/automated-security-helper.git@v3.1.2
+                          ash --version
+                          echo "ASH installation complete"
 
-    - ${{ if eq(parameters.deployBackend, true) }}:
-          - stage: DeployBackend
-            displayName: "Deploy Amplify Backend"
-            dependsOn: Build
-            condition: succeeded()
-            jobs:
-                - deployment: DeployAmplifyBackend
-                  displayName: "Deploy Amplify Backend"
-                  environment: $(environmentName)
-                  strategy:
-                      runOnce:
-                          deploy:
-                              steps:
-                                  - template: templates/backend/amplify-deploy.yml
-                                  - template: templates/backend/generate-outputs.yml
+                - task: Bash@3
+                  displayName: "Run ASH Security Scan"
+                  inputs:
+                      targetType: "inline"
+                      script: |
+                          set -e
+                          echo "Starting ASH security scan..."
+                          echo "Scanning directory: $(Build.SourcesDirectory)"
+                          ash --mode local
+                          echo "ASH scan complete"
 
-    - ${{ if ne(parameters.frontendDeploymentStrategy, 'skip-frontend') }}:
-          - stage: DeployFrontend
-            displayName: "Deploy Frontend Applications"
-            dependsOn:
-                - Build
+                - task: PublishTestResults@2
+                  displayName: "Publish ASH Test Results"
+                  condition: always()
+                  inputs:
+                      testResultsFormat: "JUnit"
+                      testResultsFiles: ".ash/ash_output/reports/ash.junit.xml"
+                      searchFolder: "$(Build.SourcesDirectory)"
+                      mergeTestResults: true
+                      failTaskOnFailedTests: false
+                      testRunTitle: "ASH Security Scan Results"
+                      publishRunAttachments: true
+
+                - task: PublishBuildArtifacts@1
+                  displayName: "Publish Security Reports"
+                  condition: always()
+                  inputs:
+                      PathtoPublish: ".ash/ash_output"
+                      ArtifactName: "SecurityReports"
+                      publishLocation: "Container"
+
+    # ──────────────────────────────────────────────────────────
+    # CI Stage — Install, Deploy Backend, Publish Outputs
+    # Runs in parallel with SecurityScan (dependsOn: [])
+    # Single job: checkout → install → ampx deploy → artifact
+    # ──────────────────────────────────────────────────────────
+    - stage: CI
+      displayName: "CI — Deploy Amplify Backend"
+      dependsOn: []
+      jobs:
+          - job: InstallAndDeploy
+            displayName: "Install & Deploy Backend"
+            steps:
+                - checkout: self
+                  fetchDepth: 0
+                  persistCredentials: true
+
+                - template: templates/build/setup-build.yml
+
                 - ${{ if eq(parameters.deployBackend, true) }}:
-                      - DeployBackend
+                      - template: templates/backend/amplify-deploy.yml
+
+    # ──────────────────────────────────────────────────────────
+    # CD Stage — Tests + Frontend Deployment
+    # Depends on CI (needs amplify_outputs.json artifact)
+    # Deployment strategy selected via pipeline parameter.
+    # For nextjs-sst: follows the DEPLOYMENT.md process.
+    # ──────────────────────────────────────────────────────────
+    - ${{ if ne(parameters.frontendDeploymentStrategy, 'skip-frontend') }}:
+          - stage: CD
+            displayName: "CD — Tests & Deploy Frontend"
+            dependsOn: CI
             condition: succeeded()
             jobs:
+                - ${{ if eq(parameters.runTests, true) }}:
+                      - job: UnitTests
+                        displayName: "Run Unit Tests"
+                        steps:
+                            - checkout: self
+                              fetchDepth: 0
+                              persistCredentials: true
+
+                            - template: templates/build/setup-build.yml
+                            - template: templates/build/run-tests.yml
+
                 - ${{ if eq(parameters.frontendDeploymentStrategy, 'react-s3-cloudfront') }}:
                       - deployment: DeployReactApp
                         displayName: "Deploy React App to S3 + CloudFront"
+                        ${{ if eq(parameters.runTests, true) }}:
+                            dependsOn: UnitTests
+                        condition: succeeded()
                         environment: $(environmentName)
                         strategy:
                             runOnce:
@@ -106,18 +198,20 @@ stages:
                                         - template: templates/frontend/react-s3-cloudfront.yml
 
                 - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-sst') }}:
-                      - deployment: DeployNextJSST
+                      - job: DeployNextJSST
                         displayName: "Deploy Next.js App with SST"
-                        environment: $(environmentName)
-                        strategy:
-                            runOnce:
-                                deploy:
-                                    steps:
-                                        - template: templates/frontend/nextjs-sst.yml
+                        ${{ if eq(parameters.runTests, true) }}:
+                            dependsOn: UnitTests
+                        condition: succeeded()
+                        steps:
+                            - template: templates/frontend/nextjs-sst.yml
 
                 - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-opennext-cdk') }}:
                       - deployment: DeployNextJSOpenNext
                         displayName: "Deploy Next.js App with OpenNext + CDK"
+                        ${{ if eq(parameters.runTests, true) }}:
+                            dependsOn: UnitTests
+                        condition: succeeded()
                         environment: $(environmentName)
                         strategy:
                             runOnce:
@@ -128,6 +222,9 @@ stages:
                 - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-docker-ecs') }}:
                       - deployment: DeployNextJSDocker
                         displayName: "Deploy Next.js App with Docker + ECS"
+                        ${{ if eq(parameters.runTests, true) }}:
+                            dependsOn: UnitTests
+                        condition: succeeded()
                         environment: $(environmentName)
                         strategy:
                             runOnce:
