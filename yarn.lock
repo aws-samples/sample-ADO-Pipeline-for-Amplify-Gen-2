@@ -10516,6 +10516,7 @@ __metadata:
   dependencies:
     "@repo/eslint-config": "workspace:*"
     "@repo/typescript-config": "workspace:*"
+    esbuild: "npm:^0.27.2"
     eslint: "npm:^9.33.0"
     prettier: "npm:^3.6.0"
     tsx: "npm:^4.19.4"

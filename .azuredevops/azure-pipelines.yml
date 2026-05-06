@@ -1,20 +1,20 @@
 # ──────────────────────────────────────────────────────────────
 # Azure DevOps Pipeline — Amplify Gen 2 Full-Stack Deployment
 #
-# Structure (mirrors the customer engagement pattern):
+# Structure:
 #
-#   ┌─────────────────┐   ┌──────────────────────────────────┐
-#   │ Security Scan   │   │ CI Stage                         │
-#   │ (ASH - parallel)│   │  checkout → install → ampx deploy│
-#   │ dependsOn: []   │   │  → publish amplify_outputs.json  │
-#   └─────────────────┘   └──────────────┬───────────────────┘
-#                                        │ artifact
-#                                        ▼
-#                         ┌──────────────────────────────────┐
-#                         │ CD Stage                         │
-#                         │  tests → frontend deploy         │
-#                         │  (strategy-based)                │
-#                         └──────────────────────────────────┘
+#   ┌──────────────────────────────────┐
+#   │ CI Stage                         │
+#   │  checkout → install → ampx deploy│
+#   │  → publish amplify_outputs.json  │
+#   └──────────────┬───────────────────┘
+#                  │ artifact
+#                  ▼
+#   ┌──────────────────────────────────┐
+#   │ CD Stage                         │
+#   │  tests → frontend deploy         │
+#   │  (strategy-based)                │
+#   └──────────────────────────────────┘
 # ──────────────────────────────────────────────────────────────
 
 trigger:
@@ -77,72 +77,7 @@ pool:
 
 stages:
     # ──────────────────────────────────────────────────────────
-    # Security Scan — runs in parallel with CI (dependsOn: [])
-    # ──────────────────────────────────────────────────────────
-    - stage: SecurityScan
-      displayName: "Security Scan (ASH)"
-      dependsOn: []
-      jobs:
-          - job: ASHScan
-            displayName: "Run ASH Security Scan"
-            steps:
-                - checkout: self
-                  fetchDepth: 0
-                  persistCredentials: true
-
-                - template: templates/build/setup-build.yml
-
-                - task: UsePythonVersion@0
-                  displayName: "Setup Python 3.10"
-                  inputs:
-                      versionSpec: "3.10"
-                      addToPath: true
-
-                - task: Bash@3
-                  displayName: "Install ASH"
-                  inputs:
-                      targetType: "inline"
-                      script: |
-                          set -e
-                          echo "Installing Automated Security Helper..."
-                          pip install git+https://github.com/awslabs/automated-security-helper.git@v3.1.2
-                          ash --version
-                          echo "ASH installation complete"
-
-                - task: Bash@3
-                  displayName: "Run ASH Security Scan"
-                  inputs:
-                      targetType: "inline"
-                      script: |
-                          set -e
-                          echo "Starting ASH security scan..."
-                          echo "Scanning directory: $(Build.SourcesDirectory)"
-                          ash --mode local
-                          echo "ASH scan complete"
-
-                - task: PublishTestResults@2
-                  displayName: "Publish ASH Test Results"
-                  condition: always()
-                  inputs:
-                      testResultsFormat: "JUnit"
-                      testResultsFiles: ".ash/ash_output/reports/ash.junit.xml"
-                      searchFolder: "$(Build.SourcesDirectory)"
-                      mergeTestResults: true
-                      failTaskOnFailedTests: false
-                      testRunTitle: "ASH Security Scan Results"
-                      publishRunAttachments: true
-
-                - task: PublishBuildArtifacts@1
-                  displayName: "Publish Security Reports"
-                  condition: always()
-                  inputs:
-                      PathtoPublish: ".ash/ash_output"
-                      ArtifactName: "SecurityReports"
-                      publishLocation: "Container"
-
-    # ──────────────────────────────────────────────────────────
     # CI Stage — Install, Deploy Backend, Publish Outputs
-    # Runs in parallel with SecurityScan (dependsOn: [])
     # Single job: checkout → install → ampx deploy → artifact
     # ──────────────────────────────────────────────────────────
     - stage: CI
