@@ -25,6 +25,11 @@ export default $config({
 	async run() {
 		new sst.aws.Nextjs("NextApp", {
 			path: ".",
+			imageOptimization: {
+				// Use prebuilt sharp binaries so the deploy agent does not
+				// need a C/C++ toolchain to recompile native bindings.
+				staticEtag: true,
+			},
 			transform: {
 				cdn: (args) => {
 					// Disable CloudFront caching (auth tokens should not be cached)
