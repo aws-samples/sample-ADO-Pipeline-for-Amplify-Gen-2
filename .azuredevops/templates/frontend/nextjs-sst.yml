@@ -1,14 +1,15 @@
 # ──────────────────────────────────────────────────────────────
 # CD Steps — Next.js Frontend Deployment via SST
 #
-# Follows the deployment process from the customer engagement:
+# Steps:
 #   1. Checkout repo + install dependencies
 #   2. Download amplify_outputs.json artifact from CI stage
 #   3. Build shared UI packages + Next.js app
-#   4. Fetch ACM certificate ARN from us-east-1 (by environment)
-#   5. Deploy via SST (yarn deploy --stage <env>)
+#   4. Deploy via SST (yarn deploy --stage <env>)
 #
-# SST provisions: CloudFront + Lambda (SSR) + S3 (static assets)
+# SST provisions: CloudFront + Lambda (SSR) + S3 (static assets).
+# Custom domains are intentionally not wired up here; the app is
+# reached via the CloudFront URL emitted by SST on deploy.
 # ──────────────────────────────────────────────────────────────
 
 steps:
@@ -44,55 +45,13 @@ steps:
       env:
           NEXT_PUBLIC_AWS_REGION: $(NEXT_PUBLIC_AWS_REGION)
 
-    # ── 5. Fetch ACM certificate ARN from us-east-1 ─────────────
-    - task: AWSShellScript@1
-      name: FetchCertificateARN
-      displayName: "Fetch ACM Certificate ARN"
-      inputs:
-          awsCredentials: "AWS-$(environmentName)"
-          regionName: "us-east-1"
-          scriptType: inline
-          inlineScript: |
-              # Resolve domain name based on environment
-              if [ "$(environmentName)" == "prod" ]; then
-                  DOMAIN_NAME="portal.domain.com"
-              elif [ "$(environmentName)" == "staging" ]; then
-                  DOMAIN_NAME="stg-portal.domain.com"
-              else
-                  DOMAIN_NAME="dev-portal.domain.com"
-              fi
-
-              echo "Looking for certificate for domain: $DOMAIN_NAME"
-
-              # CloudFront requires certificates from us-east-1
-              CERTIFICATE_ARN=$(aws acm list-certificates --region us-east-1 \
-                  --query "CertificateSummaryList[?DomainName=='$DOMAIN_NAME'] | sort_by(@, &NotAfter)[-1].CertificateArn" \
-                  --output text)
-
-              if [ -z "$CERTIFICATE_ARN" ] || [ "$CERTIFICATE_ARN" == "None" ]; then
-                  echo "No certificate found for domain $DOMAIN_NAME"
-
-                  # Fail for non-dev environments where a custom domain is expected
-                  if [ "$(environmentName)" == "prod" ] || [ "$(environmentName)" == "staging" ]; then
-                      echo "##vso[task.logissue type=error]Certificate not found for $DOMAIN_NAME"
-                      exit 1
-                  else
-                      echo "Continuing deployment without custom domain for $(environmentName)"
-                      CERTIFICATE_ARN=""
-                  fi
-              else
-                  echo "Certificate ARN: $CERTIFICATE_ARN"
-              fi
-
-              echo "##vso[task.setvariable variable=CERTIFICATE_ARN]$CERTIFICATE_ARN"
-
-    # ── 6. Remove preinstalled Pulumi from runner image ─────────
+    # ── 5. Remove preinstalled Pulumi from runner image ─────────
     #    SST Ion uses its own Pulumi; the preinstalled version
     #    on the Azure agent image can cause conflicts.
     - script: sudo rm -f /usr/local/bin/pulumi-language-nodejs
       displayName: "Remove preinstalled Pulumi (workaround)"
 
-    # ── 7. Deploy with SST ──────────────────────────────────────
+    # ── 6. Deploy with SST ──────────────────────────────────────
     - task: AWSShellScript@1
       name: DeployNextJS
       displayName: "Deploy Next.js with SST"
@@ -105,25 +64,13 @@ steps:
               echo "=== SST Deployment ==="
               echo "Environment: $(environmentName)"
               echo "Region:      $(awsRegion)"
-              echo "Cert ARN:    $(CERTIFICATE_ARN)"
-
-              # Export certificate ARN so sst.config.ts can read it
-              export CERTIFICATE_ARN="$(CERTIFICATE_ARN)"
 
               yarn deploy --stage $(environmentName)
 
-    # ── 8. Deployment summary ───────────────────────────────────
+    # ── 7. Deployment summary ───────────────────────────────────
     - script: |
           echo "=== Next.js SST Deployment Summary ==="
           echo "Environment: $(environmentName)"
           echo "Region:      $(awsRegion)"
-
-          if [ -n "$(CERTIFICATE_ARN)" ]; then
-              echo "Certificate: $(CERTIFICATE_ARN)"
-              echo ""
-              echo "If this is the first deployment, create a CNAME record pointing"
-              echo "your domain to the CloudFront distribution URL from the deploy output."
-          else
-              echo "No custom domain configured. Access the app via the CloudFront URL above."
-          fi
+          echo "Access the app via the CloudFront URL in the deploy output above."
       displayName: "Display Deployment Summary"

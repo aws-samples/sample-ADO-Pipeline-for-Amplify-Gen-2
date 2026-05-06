@@ -4,20 +4,15 @@
  * SST configuration for the Next.js frontend.
  *
  * Deploys the app to AWS via CloudFront + Lambda (SSR) + S3 (static assets).
- * The pipeline exports CERTIFICATE_ARN at deploy time so the custom domain
- * and ACM cert are wired up automatically when present.
+ * Custom domains are not wired up here; access the app via the CloudFront URL
+ * emitted at the end of `yarn deploy`. If you need a custom domain later,
+ * provision the ACM cert separately and add a `domain` block to the transform.
  *
  * Usage (from apps/next-app/):
  *   yarn deploy --stage dev
  *   yarn deploy --stage staging
  *   yarn deploy --stage prod
  */
-
-const domainMap: Record<string, string> = {
-	dev: "dev-portal.domain.com",
-	staging: "stg-portal.domain.com",
-	prod: "portal.domain.com",
-};
 
 export default $config({
 	app(input) {
@@ -28,23 +23,10 @@ export default $config({
 		};
 	},
 	async run() {
-		const stage = $app.stage;
-		const domainName = domainMap[stage];
-		const certArn = process.env.CERTIFICATE_ARN;
-
 		new sst.aws.Nextjs("NextApp", {
 			path: ".",
 			transform: {
 				cdn: (args) => {
-					// Attach custom domain + ACM cert when both are available
-					if (domainName && certArn) {
-						args.domain = {
-							name: domainName,
-							cert: certArn,
-							dns: false, // DNS is managed externally — create a CNAME after first deploy
-						};
-					}
-
 					// Disable CloudFront caching (auth tokens should not be cached)
 					args.defaultCacheBehavior = {
 						...args.defaultCacheBehavior,
