@@ -1,113 +1,293 @@
+# ──────────────────────────────────────────────────────────────
+# CD Steps — React Frontend Deployment to S3 + CloudFront (OAC)
+#
+# Steps:
+#   1. Checkout + install dependencies
+#   2. Download amplify_outputs.json artifact from CI stage
+#   3. Build shared UI packages + React app (Vite → dist/)
+#   4. Deploy / update the CloudFront + private S3 stack (CFN
+#      template is written inline at runtime)
+#   5. Sync dist/ + amplify_outputs.json to the private bucket
+#   6. Invalidate the CloudFront distribution
+#
+# ──────────────────────────────────────────────────────────────
+
 steps:
-    - task: DownloadBuildArtifacts@1
-      displayName: "Download React app build artifacts"
-      inputs:
-          buildType: "current"
-          artifactName: "react-app-dist"
-          downloadPath: "$(System.ArtifactsDirectory)"
+    # ── 1. Checkout ─────────────────────────────────────────────
+    - checkout: self
+      fetchDepth: 0
+      persistCredentials: true
 
+    # ── 2. Install dependencies ─────────────────────────────────
+    - template: ../build/setup-build.yml
+
+    # ── 3. Download amplify_outputs.json from CI stage ──────────
     - task: DownloadBuildArtifacts@1
-      displayName: "Download Amplify outputs"
+      displayName: "Download amplify_outputs.json"
       inputs:
           buildType: "current"
+          downloadType: "single"
           artifactName: "amplify-outputs"
-          downloadPath: "$(System.ArtifactsDirectory)"
+          downloadPath: "$(System.DefaultWorkingDirectory)/packages/backend"
 
+    - script: |
+          mv $(System.DefaultWorkingDirectory)/packages/backend/amplify-outputs/amplify_outputs.json \
+             $(System.DefaultWorkingDirectory)/packages/backend/amplify_outputs.json
+          echo "amplify_outputs.json placed at packages/backend/amplify_outputs.json"
+      displayName: "Place amplify_outputs.json"
+
+    # ── 4. Build shared UI packages + React app ─────────────────
+    - script: |
+          echo "=== Running build process ==="
+          yarn workspace @repo/ui build
+          yarn workspace react-app build
+      displayName: "Build UI packages and React app"
+
+    # ── 5. Deploy CloudFront + private S3 stack (CFN) ───────────
+    #    Idempotent. Creates on first run, updates on subsequent
+    #    runs. The template is written inline (agent temp dir)
+    #    so no extra repo files are needed.
     - task: AWSShellScript@1
-      displayName: "Configure AWS CLI for frontend deployment"
+      displayName: "Deploy CloudFront + S3 (OAC) stack"
       inputs:
           awsCredentials: "AWS-$(environmentName)"
           regionName: "$(awsRegion)"
-          scriptType: "inline"
+          scriptType: inline
           inlineScript: |
-              echo "Configuring AWS CLI for React frontend deployment"
-              aws sts get-caller-identity
-              echo "S3 Bucket: $(s3BucketName)"
+              set -e
 
-    - script: |
-          # Copy Amplify outputs to React build directory
-          mkdir -p $(System.ArtifactsDirectory)/react-app-dist/
-          cp $(System.ArtifactsDirectory)/amplify-outputs/amplify_outputs.json $(System.ArtifactsDirectory)/react-app-dist/
+              STACK_NAME="$(s3BucketName)-frontend"
+              TEMPLATE_FILE="$(Agent.TempDirectory)/react-s3-cloudfront.yml"
 
-          # Create S3 bucket if it doesn't exist
-          echo "Creating S3 bucket: $(s3BucketName)"
-          aws s3 mb s3://$(s3BucketName) --region $(awsRegion) || echo "Bucket already exists"
+              cat > "$TEMPLATE_FILE" <<'CFN'
+              AWSTemplateFormatVersion: "2010-09-09"
+              Description: Private S3 + CloudFront (OAC) for the React SPA.
 
-          # Configure bucket for static website hosting
-          aws s3 website s3://$(s3BucketName) \
-              --index-document index.html \
-              --error-document error.html
+              Parameters:
+                BucketName:
+                  Type: String
+                EnvironmentName:
+                  Type: String
 
-          # Set bucket policy for public read access
-          cat > /tmp/bucket-policy.json << EOF
-          {
-              "Version": "2012-10-17",
-              "Statement": [
-                  {
-                      "Sid": "PublicReadGetObject",
-                      "Effect": "Allow",
-                      "Principal": "*",
-                      "Action": "s3:GetObject",
-                      "Resource": "arn:aws:s3:::$(s3BucketName)/*"
-                  }
-              ]
-          }
-          EOF
+              Resources:
+                OriginBucket:
+                  Type: AWS::S3::Bucket
+                  DeletionPolicy: Retain
+                  UpdateReplacePolicy: Retain
+                  Properties:
+                    BucketName: !Ref BucketName
+                    PublicAccessBlockConfiguration:
+                      BlockPublicAcls: true
+                      BlockPublicPolicy: true
+                      IgnorePublicAcls: true
+                      RestrictPublicBuckets: true
+                    BucketEncryption:
+                      ServerSideEncryptionConfiguration:
+                        - ServerSideEncryptionByDefault:
+                            SSEAlgorithm: AES256
+                    OwnershipControls:
+                      Rules:
+                        - ObjectOwnership: BucketOwnerEnforced
+                    VersioningConfiguration:
+                      Status: Enabled
+                    LifecycleConfiguration:
+                      Rules:
+                        - Id: ExpireNoncurrentVersions
+                          Status: Enabled
+                          NoncurrentVersionExpiration:
+                            NoncurrentDays: 30
+                        - Id: AbortIncompleteMultipartUploads
+                          Status: Enabled
+                          AbortIncompleteMultipartUpload:
+                            DaysAfterInitiation: 7
+                    Tags:
+                      - Key: Environment
+                        Value: !Ref EnvironmentName
 
-          aws s3api put-bucket-policy \
-              --bucket $(s3BucketName) \
-              --policy file:///tmp/bucket-policy.json
+                # Enforce TLS on all access paths to the origin
+                # bucket. CloudFront uses HTTPS via OAC regardless,
+                # but this blocks any accidental direct S3 access
+                # over HTTP (defense in depth).
+                OriginBucketPolicy:
+                  Type: AWS::S3::BucketPolicy
+                  Properties:
+                    Bucket: !Ref OriginBucket
+                    PolicyDocument:
+                      Version: "2012-10-17"
+                      Statement:
+                        - Sid: DenyInsecureTransport
+                          Effect: Deny
+                          Principal: "*"
+                          Action: s3:*
+                          Resource:
+                            - !GetAtt OriginBucket.Arn
+                            - !Sub "${OriginBucket.Arn}/*"
+                          Condition:
+                            Bool:
+                              aws:SecureTransport: "false"
+                        - Sid: AllowCloudFrontServicePrincipalRead
+                          Effect: Allow
+                          Principal:
+                            Service: cloudfront.amazonaws.com
+                          Action: s3:GetObject
+                          Resource: !Sub "${OriginBucket.Arn}/*"
+                          Condition:
+                            StringEquals:
+                              AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution.Id}"
 
-      displayName: "Setup S3 bucket for static hosting"
-      env:
-          AWS_DEFAULT_REGION: $(awsRegion)
+                OriginAccessControl:
+                  Type: AWS::CloudFront::OriginAccessControl
+                  Properties:
+                    OriginAccessControlConfig:
+                      Name: !Sub "${BucketName}-oac"
+                      OriginAccessControlOriginType: s3
+                      SigningBehavior: always
+                      SigningProtocol: sigv4
 
-    - script: |
-          # Sync React app to S3
-          echo "Deploying React app to S3..."
-          aws s3 sync $(System.ArtifactsDirectory)/react-app-dist/ s3://$(s3BucketName) \
-              --delete \
-              --cache-control "public,max-age=31536000" \
-              --exclude "*.html" \
-              --exclude "amplify_outputs.json"
+                Distribution:
+                  Type: AWS::CloudFront::Distribution
+                  Properties:
+                    DistributionConfig:
+                      Enabled: true
+                      IPV6Enabled: true
+                      Comment: !Sub "React SPA — ${EnvironmentName}"
+                      DefaultRootObject: index.html
+                      HttpVersion: http2
+                      PriceClass: PriceClass_100
+                      Origins:
+                        - Id: S3Origin
+                          DomainName: !GetAtt OriginBucket.RegionalDomainName
+                          S3OriginConfig:
+                            OriginAccessIdentity: ""
+                          OriginAccessControlId: !GetAtt OriginAccessControl.Id
+                      DefaultCacheBehavior:
+                        TargetOriginId: S3Origin
+                        ViewerProtocolPolicy: redirect-to-https
+                        AllowedMethods: [GET, HEAD, OPTIONS]
+                        CachedMethods: [GET, HEAD]
+                        Compress: true
+                        # Managed CachingOptimized policy
+                        CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+                        # Managed SecurityHeadersPolicy (HSTS,
+                        # X-Content-Type-Options, X-Frame-Options,
+                        # Referrer-Policy, X-XSS-Protection)
+                        ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+                      # SPA fallback — 403/404 from S3 → /index.html
+                      CustomErrorResponses:
+                        - ErrorCode: 403
+                          ResponseCode: 200
+                          ResponsePagePath: /index.html
+                          ErrorCachingMinTTL: 0
+                        - ErrorCode: 404
+                          ResponseCode: 200
+                          ResponsePagePath: /index.html
+                          ErrorCachingMinTTL: 0
+                      ViewerCertificate:
+                        CloudFrontDefaultCertificate: true
+                    Tags:
+                      - Key: Environment
+                        Value: !Ref EnvironmentName
 
-          # Upload HTML files with different cache control
-          aws s3 sync $(System.ArtifactsDirectory)/react-app-dist/ s3://$(s3BucketName) \
-              --cache-control "public,max-age=0,must-revalidate" \
-              --include "*.html" \
-              --exclude "*"
+              Outputs:
+                BucketName:
+                  Value: !Ref OriginBucket
+                DistributionId:
+                  Value: !Ref Distribution
+                DistributionDomainName:
+                  Value: !GetAtt Distribution.DomainName
+              CFN
 
-          echo "✅ React app deployed to S3: $(s3BucketName)"
-          echo "Website URL: http://$(s3BucketName).s3-website-$(awsRegion).amazonaws.com"
+              echo "Deploying stack: $STACK_NAME"
+              aws cloudformation deploy \
+                  --stack-name "$STACK_NAME" \
+                  --template-file "$TEMPLATE_FILE" \
+                  --region "$(awsRegion)" \
+                  --no-fail-on-empty-changeset \
+                  --parameter-overrides \
+                      BucketName=$(s3BucketName) \
+                      EnvironmentName=$(environmentName) \
+                  --tags Environment=$(environmentName)
 
+              BUCKET_NAME=$(aws cloudformation describe-stacks \
+                  --stack-name "$STACK_NAME" --region "$(awsRegion)" \
+                  --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue" \
+                  --output text)
+              DISTRIBUTION_ID=$(aws cloudformation describe-stacks \
+                  --stack-name "$STACK_NAME" --region "$(awsRegion)" \
+                  --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue" \
+                  --output text)
+              DISTRIBUTION_DOMAIN=$(aws cloudformation describe-stacks \
+                  --stack-name "$STACK_NAME" --region "$(awsRegion)" \
+                  --query "Stacks[0].Outputs[?OutputKey=='DistributionDomainName'].OutputValue" \
+                  --output text)
+
+              echo "Bucket:        $BUCKET_NAME"
+              echo "Distribution:  $DISTRIBUTION_ID"
+              echo "Domain:        $DISTRIBUTION_DOMAIN"
+
+              echo "##vso[task.setvariable variable=resolvedBucketName]$BUCKET_NAME"
+              echo "##vso[task.setvariable variable=resolvedDistributionId]$DISTRIBUTION_ID"
+              echo "##vso[task.setvariable variable=resolvedDistributionDomain]$DISTRIBUTION_DOMAIN"
+
+    # ── 6. Sync React build + amplify_outputs.json to S3 ────────
+    - task: AWSShellScript@1
       displayName: "Deploy React app to S3"
-      env:
-          AWS_DEFAULT_REGION: $(awsRegion)
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "$(awsRegion)"
+          scriptType: inline
+          inlineScript: |
+              set -e
 
-    - script: |
-          # Check if CloudFront distribution exists
-          if [ ! -z "$(cloudFrontDistributionId)" ] && [ "$(cloudFrontDistributionId)" != "" ]; then
-              echo "Invalidating CloudFront distribution: $(cloudFrontDistributionId)"
+              DIST_DIR="$(System.DefaultWorkingDirectory)/apps/react-app/dist"
+
+              # Ship Amplify outputs alongside the static build
+              cp "$(System.DefaultWorkingDirectory)/packages/backend/amplify_outputs.json" "$DIST_DIR/"
+
+              echo "Deploying React app to s3://$(resolvedBucketName)/"
+
+              # Hashed static assets → long cache. No --delete here:
+              # in-flight clients may still be requesting previous
+              # bundle filenames. Old versions are retained by
+              # versioning and cleaned up by the lifecycle rule
+              # after 30 days.
+              aws s3 sync "$DIST_DIR/" "s3://$(resolvedBucketName)" \
+                  --cache-control "public,max-age=31536000,immutable" \
+                  --exclude "*.html" \
+                  --exclude "amplify_outputs.json"
+
+              # Entry HTML + runtime config → short cache + --delete
+              # so removed routes do not linger. These filenames are
+              # stable, so --delete is safe here.
+              aws s3 sync "$DIST_DIR/" "s3://$(resolvedBucketName)" \
+                  --delete \
+                  --cache-control "public,max-age=0,must-revalidate" \
+                  --include "*.html" \
+                  --include "amplify_outputs.json" \
+                  --exclude "*"
+
+    # ── 7. Invalidate CloudFront ────────────────────────────────
+    - task: AWSShellScript@1
+      displayName: "Invalidate CloudFront distribution"
+      inputs:
+          awsCredentials: "AWS-$(environmentName)"
+          regionName: "$(awsRegion)"
+          scriptType: inline
+          inlineScript: |
+              set -e
+
+              # HTML + amplify_outputs.json are the only short-cache
+              # objects that need active invalidation; hashed assets
+              # are content-addressed and never collide. Scoping the
+              # invalidation keeps it free (first 1,000 paths/month)
+              # and avoids blowing away cached bundle chunks.
+              echo "Invalidating CloudFront distribution: $(resolvedDistributionId)"
               aws cloudfront create-invalidation \
-                  --distribution-id $(cloudFrontDistributionId) \
-                  --paths "/*"
-              echo "✅ CloudFront invalidation created"
-          else
-              echo "⚠️  No CloudFront distribution ID configured. Skipping invalidation."
-              echo "💡 To set up CloudFront, create a distribution pointing to the S3 website endpoint:"
-              echo "    Origin: $(s3BucketName).s3-website-$(awsRegion).amazonaws.com"
-              echo "    Then set CLOUDFRONT_DISTRIBUTION_ID_$(environmentName) variable in Azure DevOps"
-          fi
+                  --distribution-id "$(resolvedDistributionId)" \
+                  --paths "/" "/index.html" "/amplify_outputs.json"
 
-          # Display deployment summary
-          echo "=== React App Deployment Summary ==="
-          echo "Environment: $(environmentName)"
-          echo "S3 Bucket: $(s3BucketName)"
-          echo "S3 Website URL: http://$(s3BucketName).s3-website-$(awsRegion).amazonaws.com"
-          if [ ! -z "$(cloudFrontDistributionId)" ]; then
-              echo "CloudFront Distribution: $(cloudFrontDistributionId)"
-          fi
-
-      displayName: "Configure CloudFront (optional)"
-      env:
-          AWS_DEFAULT_REGION: $(awsRegion)
+              echo "=== React App Deployment Summary ==="
+              echo "Environment:   $(environmentName)"
+              echo "S3 Bucket:     $(resolvedBucketName)"
+              echo "Distribution:  $(resolvedDistributionId)"
+              echo "URL:           https://$(resolvedDistributionDomain)"
