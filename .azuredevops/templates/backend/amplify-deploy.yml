@@ -4,6 +4,12 @@
 # Runs within a job that has already checked out the repo and
 # installed Node.js + Yarn dependencies (via setup-build.yml).
 #
+# NOTE: This is a yarn-workspaces monorepo. The Amplify backend
+# lives at `packages/backend/amplify/backend.ts`, so `ampx
+# pipeline-deploy` MUST run from `packages/backend/` — the
+# Amplify BackendLocator resolves `amplify/backend.(ts|js|cjs|mjs)`
+# relative to the current working directory.
+#
 # Steps:
 #   1. Find or create the Amplify app
 #   2. Create the environment branch if needed
@@ -18,11 +24,13 @@ steps:
           awsCredentials: "AWS-$(environmentName)"
           regionName: "$(awsRegion)"
           scriptType: inline
+          workingDirectory: "packages/backend"
           inlineScript: |
               echo "=== Amplify Backend Deployment ==="
               echo "Environment: $(environmentName)"
               echo "App Name:    $(amplifyAppName)"
               echo "Region:      $(awsRegion)"
+              echo "CWD:         $(pwd)"
 
               # Verify AWS credentials
               aws sts get-caller-identity
@@ -60,7 +68,10 @@ steps:
               fi
 
               # ── Deploy the backend ──
-              echo "Running ampx pipeline-deploy..."
+              # Run from packages/backend so BackendLocator finds
+              # amplify/backend.ts. amplify_outputs.json is written
+              # into this same directory.
+              echo "Running ampx pipeline-deploy from $(pwd)..."
               CI=true npx ampx pipeline-deploy \
                   --app-id "$APP_ID" \
                   --branch "$(environmentName)" \
@@ -80,7 +91,7 @@ steps:
     - task: PublishBuildArtifacts@1
       displayName: "Publish amplify_outputs.json"
       inputs:
-          pathToPublish: "$(System.DefaultWorkingDirectory)/amplify_outputs.json"
+          pathToPublish: "$(System.DefaultWorkingDirectory)/packages/backend/amplify_outputs.json"
           artifactName: "amplify-outputs"
           publishLocation: "Container"
 
@@ -90,9 +101,10 @@ steps:
           echo "Region:      $(awsRegion)"
           echo "App Name:    $(amplifyAppName)"
 
-          if [ -f "amplify_outputs.json" ]; then
+          OUTPUTS_FILE="$(System.DefaultWorkingDirectory)/packages/backend/amplify_outputs.json"
+          if [ -f "$OUTPUTS_FILE" ]; then
               echo "=== Backend Resources ==="
-              cat amplify_outputs.json | jq -r '
+              cat "$OUTPUTS_FILE" | jq -r '
                   "API Endpoint:  " + (.data.url // "N/A"),
                   "Auth Region:   " + (.auth.aws_region // "N/A"),
                   "User Pool ID:  " + (.auth.user_pool_id // "N/A"),
