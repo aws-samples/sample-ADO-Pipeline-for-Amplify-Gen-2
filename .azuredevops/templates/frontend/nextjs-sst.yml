@@ -59,11 +59,15 @@ steps:
           awsCredentials: "AWS-$(environmentName)"
           regionName: "$(awsRegion)"
           scriptType: inline
-          workingDirectory: "apps/next-app"
           inlineScript: |
+              set -e
+
+              cd "$(System.DefaultWorkingDirectory)/apps/next-app"
+
               echo "=== SST Deployment ==="
               echo "Environment: $(environmentName)"
               echo "Region:      $(awsRegion)"
+              echo "CWD:         $(pwd)"
 
               yarn deploy --stage $(environmentName)
 

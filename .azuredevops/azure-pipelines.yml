@@ -45,11 +45,6 @@ parameters:
           - "nextjs-docker-ecs"
           - "skip-frontend"
 
-    - name: deployBackend
-      displayName: "Deploy Amplify Backend"
-      type: boolean
-      default: true
-
     - name: runTests
       displayName: "Run Tests"
       type: boolean
@@ -93,8 +88,7 @@ stages:
 
                 - template: templates/build/setup-build.yml
 
-                - ${{ if eq(parameters.deployBackend, true) }}:
-                      - template: templates/backend/amplify-deploy.yml
+                - template: templates/backend/amplify-deploy.yml
 
     # ──────────────────────────────────────────────────────────
     # CD Stage — Tests + Frontend Deployment
