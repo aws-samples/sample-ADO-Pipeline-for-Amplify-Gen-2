@@ -4,11 +4,6 @@
 # Runs within a job that has already checked out the repo and
 # installed Node.js + Yarn dependencies (via setup-build.yml).
 #
-# NOTE: This is a yarn-workspaces monorepo. The Amplify backend
-# lives at `packages/backend/amplify/backend.ts`, so `ampx
-# pipeline-deploy` MUST run from `packages/backend/` — the
-# Amplify BackendLocator resolves `amplify/backend.(ts|js|cjs|mjs)`
-# relative to the current working directory.
 #
 # Steps:
 #   1. Find or create the Amplify app
@@ -24,13 +19,17 @@ steps:
           awsCredentials: "AWS-$(environmentName)"
           regionName: "$(awsRegion)"
           scriptType: inline
-          workingDirectory: "packages/backend"
           inlineScript: |
+              set -e
+
+              cd "$(System.DefaultWorkingDirectory)/packages/backend"
+
               echo "=== Amplify Backend Deployment ==="
               echo "Environment: $(environmentName)"
               echo "App Name:    $(amplifyAppName)"
               echo "Region:      $(awsRegion)"
               echo "CWD:         $(pwd)"
+              ls -la amplify/ || { echo "amplify/ directory not found under $(pwd)"; exit 1; }
 
               # Verify AWS credentials
               aws sts get-caller-identity
