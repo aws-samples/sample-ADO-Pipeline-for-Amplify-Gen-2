@@ -256,15 +256,16 @@ steps:
                   --exclude "*.html" \
                   --exclude "amplify_outputs.json"
 
-              # Entry HTML + runtime config → short cache + --delete
-              # so removed routes do not linger. These filenames are
-              # stable, so --delete is safe here.
+              # Entry HTML + runtime config → short cache. No
+              # --delete: combined with a restrictive include
+              # filter it would delete the hashed assets uploaded
+              # above. Filter order matters: exclude-all first,
+              # then re-include the specific paths we want.
               aws s3 sync "$DIST_DIR/" "s3://$(resolvedBucketName)" \
-                  --delete \
                   --cache-control "public,max-age=0,must-revalidate" \
+                  --exclude "*" \
                   --include "*.html" \
-                  --include "amplify_outputs.json" \
-                  --exclude "*"
+                  --include "amplify_outputs.json"
 
     # ── 7. Invalidate CloudFront ────────────────────────────────
     - task: AWSShellScript@1
