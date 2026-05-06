@@ -25,15 +25,6 @@ steps:
       env:
           YARN_CACHE_FOLDER: $(Pipeline.Workspace)/.yarn/cache
 
-    - task: Cache@2
-      displayName: "Cache Turbo build cache"
-      inputs:
-          key: 'turbo | "$(Agent.OS)" | $(Build.SourceBranchName) | $(Build.BuildId)'
-          restoreKeys: |
-              turbo | "$(Agent.OS)" | $(Build.SourceBranchName)
-              turbo | "$(Agent.OS)"
-          path: node_modules/.cache/turbo
-
     - script: |
           echo "Node version: $(node --version)"
           echo "Yarn version: $(yarn --version)"
