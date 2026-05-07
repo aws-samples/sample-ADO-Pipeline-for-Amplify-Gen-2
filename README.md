@@ -1,98 +1,189 @@
 # Azure DevOps Pipeline for AWS Amplify Gen 2
 
-A reference pattern for building and deploying AWS Amplify Gen 2 projects using Azure DevOps pipelines. This repo demonstrates how to set up CI/CD for an Amplify Gen 2 monorepo with multiple frontend deployment strategies and environment-based branching.
+A reference pattern for deploying full-stack AWS Amplify Gen 2 applications from Azure DevOps. The monorepo includes an Amplify backend (auth + data), a React SPA, and a Next.js app with SSG/SSR/ISR/API routes — deployed via two production-ready frontend strategies.
 
-## The Pattern
-
-The core of this project is the Azure DevOps pipeline configuration in `.azuredevops/`. It provides:
-
-- **Amplify Gen 2 backend deployment** — deploys auth, data, and other Amplify resources via the Amplify CLI
-- **Multiple frontend deployment strategies** — choose per-run how to deploy your frontend:
-    - React SSG → S3 + CloudFront
-    - Next.js → SST (Serverless Stack)
-    - Next.js → OpenNext + CDK
-    - Next.js → Docker + ECS
-- **Branch-based environment mapping** — `dev`, `staging`, and `prod` branches deploy to their respective AWS accounts
-- **Turbo-powered monorepo builds** with caching and parallel task execution
-
-### Pipeline Stages
+## Architecture
 
 ```
-Build & Test → Deploy Amplify Backend → Deploy Frontend
+┌──────────────────────────────────────────────────────────────────┐
+│                        Azure DevOps Pipeline                     │
+├──────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  CI Stage                          CD Stage                      │
+│  ┌────────────────────┐            ┌────────────────────────────┐│
+│  │ yarn install       │            │ lint + types + tests       ││
+│  │ampx pipeline-deploy│──artifact──│ frontend deploy (strategy) ││
+│  │ publish outputs    │            │                            ││
+│  └────────────────────┘            └────────────────────────────┘│
+│                                                                  │
+└──────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌──────────────────────────────────────────────────────────────────┐
+│                           AWS Account                            │
+├──────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  Amplify Backend              React Frontend     Next.js Frontend│
+│  ┌──────────────────┐         ┌──────────────┐  ┌──────────────┐ │
+│  │ Cognito (auth)   │         │ S3 (private) │  │ Lambda (SSR) │ │
+│  │ AppSync (API)    │         │ CloudFront   │  │ CloudFront   │ │
+│  │ DynamoDB (data)  │         │ OAC          │  │ DynamoDB     │ │
+│  └──────────────────┘         └──────────────┘  │ SQS / ECR    │ │
+│                                                 └──────────────┘ │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
-Each stage is configurable via pipeline parameters:
-
-| Parameter         | Options                                                                                          | Default               |
-| ----------------- | ------------------------------------------------------------------------------------------------ | --------------------- |
-| Frontend Strategy | `react-s3-cloudfront`, `nextjs-sst`, `nextjs-opennext-cdk`, `nextjs-docker-ecs`, `skip-frontend` | `react-s3-cloudfront` |
-| Deploy Backend    | `true` / `false`                                                                                 | `true`                |
-| Run Tests         | `true` / `false`                                                                                 | `true`                |
-
-### Pipeline File Structure
-
-```
-.azuredevops/
-├── azure-pipelines.yml           # Main pipeline definition
-├── variables/                    # Per-environment variables
-│   ├── dev.yml
-│   ├── staging.yml
-│   └── prod.yml
-└── templates/
-    ├── build/                    # Build, test, and artifact templates
-    ├── backend/                  # Amplify deploy + outputs generation
-    └── frontend/                 # One template per deployment strategy
-```
-
-See [`.azuredevops/README.md`](.azuredevops/README.md) for full pipeline setup instructions, prerequisites, and configuration details.
-
-## Demo Workspace
-
-The monorepo includes demo applications and shared packages to exercise the pipeline. These serve as example workloads — replace them with your own apps when adopting the pattern.
+## Monorepo structure
 
 ```
 ├── apps/
-│   ├── react-app/        # Demo React SPA (Vite) — represents an SSG frontend
-│   └── next-app/         # Demo Next.js app — represents an SSR frontend
+│   ├── react-app/              # React SPA (Vite) → S3 + CloudFront
+│   └── next-app/               # Next.js (SSG + SSR + ISR + API) → SST Ion
 ├── packages/
-│   ├── backend/          # Amplify Gen 2 backend (auth + data resources)
-│   ├── ui/               # Shared React component library
-│   ├── config-eslint/    # Shared ESLint configs
-│   ├── config-typescript/# Shared TypeScript configs
-│   └── jest-presets/     # Shared Jest presets
+│   ├── backend/                # Amplify Gen 2 backend (auth + data)
+│   ├── ui/                     # Shared React component library
+│   ├── config-eslint/          # Shared ESLint configs
+│   ├── config-typescript/      # Shared TypeScript configs
+│   └── jest-presets/           # Shared Jest presets
+├── .azuredevops/               # Pipeline definition + templates
+├── policies/                   # Scoped IAM policy documents
+├── scripts/                    # Cleanup and utility scripts
+├── turbo.json                  # Turborepo task config
+└── package.json                # Workspace root
 ```
 
-## Getting Started
+## Frontend deployment strategies
+
+| Strategy              | App              | Infrastructure                                       | Use case                                                   |
+| --------------------- | ---------------- | ---------------------------------------------------- | ---------------------------------------------------------- |
+| `react-s3-cloudfront` | `apps/react-app` | Private S3 + CloudFront (OAC) via CloudFormation     | Static SPA, no server-side rendering                       |
+| `nextjs-sst`          | `apps/next-app`  | SST Ion (Lambda + CloudFront + DynamoDB + SQS + ECR) | Full Next.js with SSR, ISR, API routes, image optimization |
+
+## Getting started
 
 ### Prerequisites
 
-- Node.js >= 20
-- Yarn 4.12.0 (via Corepack)
-- AWS account(s) configured for your target environments
-- Azure DevOps project with AWS service connections (see [pipeline docs](.azuredevops/README.md))
+- Node.js ≥ 20
+- Yarn 4.12.0 (enabled via Corepack)
+- AWS account with CDK bootstrapped
+- Azure DevOps project with AWS service connections
 
-### Local Development
+### Install and run locally
 
-```sh
-yarn install        # Install dependencies
-yarn dev            # Run demo apps in dev mode
-yarn build          # Build all apps and packages
-yarn lint           # Lint all packages
-yarn test           # Run tests
-yarn check-types    # Type-check all packages
+```bash
+# Install all workspace dependencies
+yarn install
+
+# Start the Amplify sandbox backend
+cd packages/backend
+npx ampx sandbox
+
+# In another terminal — start both frontends
+yarn dev
 ```
 
-## Adopting This Pattern
+- React app: `http://localhost:3001`
+- Next.js app: `http://localhost:3002`
 
-1. Fork or copy this repo
-2. Replace the demo apps in `apps/` with your own frontends
-3. Update `packages/backend/amplify/` with your Amplify Gen 2 resource definitions
-4. Configure your Azure DevOps service connections and environment variables per [`.azuredevops/README.md`](.azuredevops/README.md)
-5. Push to `dev`, `staging`, or `prod` to trigger deployments
+### Available scripts (from repo root)
+
+| Script             | Description                        |
+| ------------------ | ---------------------------------- |
+| `yarn dev`         | Start all apps in dev mode         |
+| `yarn build`       | Build all apps and packages        |
+| `yarn lint`        | Lint all packages                  |
+| `yarn test`        | Run tests                          |
+| `yarn check-types` | TypeScript type-check all packages |
+
+## Pipeline setup
+
+### 1. Azure DevOps configuration
+
+- Create service connections: `AWS-dev`, `AWS-staging`, `AWS-prod` (OIDC federation recommended).
+- Create environments: `dev`, `staging`, `prod`.
+- Set pipeline variable `NEXT_PUBLIC_AWS_REGION` (e.g. `us-east-1`).
+
+### 2. AWS account setup (one-time, admin credentials)
+
+```bash
+# CDK bootstrap
+npx cdk bootstrap aws://<ACCOUNT_ID>/us-east-1
+
+# Attach policies to the pipeline role
+aws iam attach-role-policy \
+  --role-name <PIPELINE_ROLE_NAME> \
+  --policy-arn arn:aws:iam::aws:policy/AdministratorAccess-Amplify
+
+aws iam create-policy --policy-name ReactFrontendDeploy \
+  --policy-document file://policies/frontend-deploy-policy.json
+aws iam attach-role-policy --role-name <PIPELINE_ROLE_NAME> \
+  --policy-arn arn:aws:iam::<ACCOUNT_ID>:policy/ReactFrontendDeploy
+
+aws iam create-policy --policy-name SstNextjsDeploy \
+  --policy-document file://policies/sst-deploy-policy.json
+aws iam attach-role-policy --role-name <PIPELINE_ROLE_NAME> \
+  --policy-arn arn:aws:iam::<ACCOUNT_ID>:policy/SstNextjsDeploy
+```
+
+See [`policies/README.md`](policies/README.md) for placeholder descriptions and update instructions.
+
+### 3. Branch → environment mapping
+
+| Branch    | Environment | Variables                            |
+| --------- | ----------- | ------------------------------------ |
+| `dev`     | dev         | `.azuredevops/variables/dev.yml`     |
+| `staging` | staging     | `.azuredevops/variables/staging.yml` |
+| `prod`    | prod        | `.azuredevops/variables/prod.yml`    |
+| `main`    | dev         | `.azuredevops/variables/dev.yml`     |
+
+### 4. Pipeline parameters
+
+| Parameter                    | Values                                               | Default               |
+| ---------------------------- | ---------------------------------------------------- | --------------------- |
+| `frontendDeploymentStrategy` | `react-s3-cloudfront`, `nextjs-sst`, `skip-frontend` | `react-s3-cloudfront` |
+| `runTests`                   | `true` / `false`                                     | `true`                |
+
+## Cleanup
+
+A unified script tears down all deployed resources:
+
+```bash
+# Preview (dry-run)
+./scripts/cleanup.sh dev all
+
+# Delete
+./scripts/cleanup.sh dev all --force
+./scripts/cleanup.sh dev backend --force
+./scripts/cleanup.sh dev react --force
+./scripts/cleanup.sh dev nextjs-sst --force
+```
+
+See [`scripts/README.md`](scripts/README.md) for full documentation.
+
+## Documentation index
+
+| Path                                                       | Description                                         |
+| ---------------------------------------------------------- | --------------------------------------------------- |
+| [`.azuredevops/README.md`](.azuredevops/README.md)         | Pipeline architecture, templates, troubleshooting   |
+| [`apps/react-app/README.md`](apps/react-app/README.md)     | React SPA setup and deployment                      |
+| [`apps/next-app/README.md`](apps/next-app/README.md)       | Next.js app routes, Amplify integration, SST config |
+| [`packages/backend/README.md`](packages/backend/README.md) | Amplify backend schema, exports, local dev          |
+| [`policies/README.md`](policies/README.md)                 | IAM policies, placeholders, apply instructions      |
+| [`scripts/README.md`](scripts/README.md)                   | Cleanup script usage and safety features            |
+
+## Adopting this pattern
+
+1. Fork or copy this repo.
+2. Replace the demo apps in `apps/` with your own frontends.
+3. Update `packages/backend/amplify/` with your data models and auth config.
+4. Replace placeholder values in `policies/*.json` and `.azuredevops/variables/*.yml`.
+5. Configure Azure DevOps service connections and environments.
+6. Push to `dev` to trigger the first deployment.
 
 ## Resources
 
-- [AWS Amplify Gen 2 Docs](https://docs.amplify.aws/)
-- [Azure DevOps Pipelines](https://docs.microsoft.com/azure/devops/pipelines/)
+- [AWS Amplify Gen 2](https://docs.amplify.aws/)
+- [SST Ion](https://sst.dev/docs)
 - [Turborepo](https://turborepo.dev/)
-- [SST](https://docs.sst.dev/) · [OpenNext](https://open-next.js.org/) · [AWS CDK](https://docs.aws.amazon.com/cdk/)
+- [Azure DevOps Pipelines](https://docs.microsoft.com/azure/devops/pipelines/)
+- [CloudFront Origin Access Control](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html)

@@ -1,0 +1,86 @@
+{
+	"Version": "2012-10-17",
+	"Statement": [
+		{
+			"Sid": "CloudFormationStackManagement",
+			"Effect": "Allow",
+			"Action": [
+				"cloudformation:CreateStack",
+				"cloudformation:UpdateStack",
+				"cloudformation:DeleteStack",
+				"cloudformation:DescribeStacks",
+				"cloudformation:DescribeStackEvents",
+				"cloudformation:DescribeStackResources",
+				"cloudformation:GetTemplate",
+				"cloudformation:ListStackResources",
+				"cloudformation:CreateChangeSet",
+				"cloudformation:DescribeChangeSet",
+				"cloudformation:ExecuteChangeSet",
+				"cloudformation:DeleteChangeSet"
+			],
+			"Resource": "arn:aws:cloudformation:*:<ACCOUNT_ID>:stack/<STACK_NAME_PREFIX>-*/*"
+		},
+		{
+			"Sid": "CloudFormationValidate",
+			"Effect": "Allow",
+			"Action": ["cloudformation:ValidateTemplate"],
+			"Resource": "*"
+		},
+		{
+			"Sid": "S3BucketManagement",
+			"Effect": "Allow",
+			"Action": [
+				"s3:CreateBucket",
+				"s3:PutBucketPolicy",
+				"s3:GetBucketPolicy",
+				"s3:PutBucketPublicAccessBlock",
+				"s3:GetBucketPublicAccessBlock",
+				"s3:PutBucketVersioning",
+				"s3:GetBucketVersioning",
+				"s3:PutBucketOwnershipControls",
+				"s3:GetBucketOwnershipControls",
+				"s3:PutEncryptionConfiguration",
+				"s3:GetEncryptionConfiguration",
+				"s3:PutLifecycleConfiguration",
+				"s3:GetLifecycleConfiguration",
+				"s3:PutBucketTagging",
+				"s3:GetBucketTagging"
+			],
+			"Resource": "arn:aws:s3:::<BUCKET_NAME_PREFIX>-*"
+		},
+		{
+			"Sid": "S3ObjectSync",
+			"Effect": "Allow",
+			"Action": [
+				"s3:ListBucket",
+				"s3:GetObject",
+				"s3:PutObject",
+				"s3:DeleteObject"
+			],
+			"Resource": [
+				"arn:aws:s3:::<BUCKET_NAME_PREFIX>-*",
+				"arn:aws:s3:::<BUCKET_NAME_PREFIX>-*/*"
+			]
+		},
+		{
+			"Sid": "CloudFrontManagement",
+			"Effect": "Allow",
+			"Action": [
+				"cloudfront:CreateDistribution",
+				"cloudfront:UpdateDistribution",
+				"cloudfront:DeleteDistribution",
+				"cloudfront:GetDistribution",
+				"cloudfront:GetDistributionConfig",
+				"cloudfront:TagResource",
+				"cloudfront:UntagResource",
+				"cloudfront:ListTagsForResource",
+				"cloudfront:CreateOriginAccessControl",
+				"cloudfront:UpdateOriginAccessControl",
+				"cloudfront:DeleteOriginAccessControl",
+				"cloudfront:GetOriginAccessControl",
+				"cloudfront:CreateInvalidation"
+			],
+			"Resource": "*"
+		}
+	]
+}

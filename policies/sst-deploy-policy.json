@@ -1,0 +1,176 @@
+{
+	"Version": "2012-10-17",
+	"Statement": [
+		{
+			"Sid": "SstBootstrapAndAppParameters",
+			"Effect": "Allow",
+			"Action": [
+				"ssm:GetParameter",
+				"ssm:GetParameters",
+				"ssm:GetParametersByPath",
+				"ssm:PutParameter",
+				"ssm:DeleteParameter",
+				"ssm:DescribeParameters",
+				"ssm:AddTagsToResource",
+				"ssm:RemoveTagsFromResource"
+			],
+			"Resource": "arn:aws:ssm:*:<ACCOUNT_ID>:parameter/sst/*"
+		},
+		{
+			"Sid": "SstStateAndAssetBuckets",
+			"Effect": "Allow",
+			"Action": "s3:*",
+			"Resource": [
+				"arn:aws:s3:::sst-state-*",
+				"arn:aws:s3:::sst-state-*/*",
+				"arn:aws:s3:::sst-asset-*",
+				"arn:aws:s3:::sst-asset-*/*"
+			]
+		},
+		{
+			"Sid": "SstAssetEcrRepository",
+			"Effect": "Allow",
+			"Action": [
+				"ecr:CreateRepository",
+				"ecr:DeleteRepository",
+				"ecr:DescribeRepositories",
+				"ecr:ListTagsForResource",
+				"ecr:TagResource",
+				"ecr:UntagResource",
+				"ecr:PutLifecyclePolicy",
+				"ecr:GetLifecyclePolicy",
+				"ecr:SetRepositoryPolicy",
+				"ecr:GetRepositoryPolicy",
+				"ecr:BatchGetImage",
+				"ecr:BatchCheckLayerAvailability",
+				"ecr:PutImage",
+				"ecr:InitiateLayerUpload",
+				"ecr:UploadLayerPart",
+				"ecr:CompleteLayerUpload",
+				"ecr:DescribeImages",
+				"ecr:ListImages",
+				"ecr:BatchDeleteImage"
+			],
+			"Resource": "arn:aws:ecr:*:<ACCOUNT_ID>:repository/sst-asset*"
+		},
+		{
+			"Sid": "SstEcrAuth",
+			"Effect": "Allow",
+			"Action": "ecr:GetAuthorizationToken",
+			"Resource": "*"
+		},
+		{
+			"Sid": "SstAppInfraReadWrite",
+			"Effect": "Allow",
+			"Action": [
+				"cloudformation:CreateStack",
+				"cloudformation:UpdateStack",
+				"cloudformation:DeleteStack",
+				"cloudformation:DescribeStacks",
+				"cloudformation:DescribeStackEvents",
+				"cloudformation:DescribeStackResources",
+				"cloudformation:GetTemplate",
+				"cloudformation:ListStackResources",
+				"cloudformation:CreateChangeSet",
+				"cloudformation:DescribeChangeSet",
+				"cloudformation:ExecuteChangeSet",
+				"cloudformation:DeleteChangeSet",
+				"cloudformation:ValidateTemplate",
+
+				"s3:*",
+				"cloudfront:*",
+				"cloudfront-keyvaluestore:*",
+				"lambda:*",
+				"dynamodb:*",
+
+				"iam:GetRole",
+				"iam:CreateRole",
+				"iam:DeleteRole",
+				"iam:AttachRolePolicy",
+				"iam:DetachRolePolicy",
+				"iam:PutRolePolicy",
+				"iam:DeleteRolePolicy",
+				"iam:GetRolePolicy",
+				"iam:ListRolePolicies",
+				"iam:ListAttachedRolePolicies",
+				"iam:TagRole",
+				"iam:UntagRole",
+
+				"logs:CreateLogGroup",
+				"logs:DeleteLogGroup",
+				"logs:DescribeLogGroups",
+				"logs:PutRetentionPolicy",
+				"logs:ListTagsForResource",
+				"logs:TagResource",
+				"logs:UntagResource",
+
+				"sqs:CreateQueue",
+				"sqs:DeleteQueue",
+				"sqs:GetQueueAttributes",
+				"sqs:SetQueueAttributes",
+				"sqs:GetQueueUrl",
+				"sqs:ListQueues",
+				"sqs:ListQueueTags",
+				"sqs:TagQueue",
+				"sqs:UntagQueue",
+
+				"sns:CreateTopic",
+				"sns:DeleteTopic",
+				"sns:GetTopicAttributes",
+				"sns:SetTopicAttributes",
+				"sns:Subscribe",
+				"sns:Unsubscribe",
+				"sns:ListTopics",
+				"sns:ListTagsForResource",
+				"sns:TagResource",
+				"sns:UntagResource",
+
+				"events:PutRule",
+				"events:DeleteRule",
+				"events:DescribeRule",
+				"events:PutTargets",
+				"events:RemoveTargets",
+				"events:ListRules",
+				"events:ListTargetsByRule",
+				"events:ListTagsForResource",
+				"events:TagResource",
+				"events:UntagResource",
+
+				"route53:ListHostedZones",
+				"route53:ListHostedZonesByName",
+				"route53:GetHostedZone",
+				"route53:ChangeResourceRecordSets",
+				"route53:ListResourceRecordSets",
+				"route53:GetChange",
+
+				"acm:ListCertificates",
+				"acm:DescribeCertificate",
+				"acm:RequestCertificate",
+				"acm:DeleteCertificate",
+				"acm:AddTagsToCertificate",
+				"acm:RemoveTagsFromCertificate",
+				"acm:ListTagsForCertificate",
+
+				"cloudwatch:GetMetricStatistics",
+				"cloudwatch:ListMetrics"
+			],
+			"Resource": "*"
+		},
+		{
+			"Sid": "SstPassRoleToAwsServices",
+			"Effect": "Allow",
+			"Action": "iam:PassRole",
+			"Resource": "*",
+			"Condition": {
+				"StringEquals": {
+					"iam:PassedToService": [
+						"lambda.amazonaws.com",
+						"edgelambda.amazonaws.com",
+						"cloudfront.amazonaws.com",
+						"events.amazonaws.com"
+					]
+				}
+			}
+		}
+	]
+}

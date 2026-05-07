@@ -17,5 +17,3 @@ variables:
       value: "azure-pipeline-amplify-gen-2-dev"
     - name: sstAppName
       value: "azure-pipeline-amplify-gen-2-dev"
-    - name: sstDomainName
-      value: "" # e.g. "dev-portal.domain.com" — leave empty to skip custom domain

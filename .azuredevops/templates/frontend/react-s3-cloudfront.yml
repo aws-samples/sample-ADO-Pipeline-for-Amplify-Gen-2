@@ -44,9 +44,7 @@ steps:
       displayName: "Build UI packages and React app"
 
     # ── 5. Deploy CloudFront + private S3 stack (CFN) ───────────
-    #    Idempotent. Creates on first run, updates on subsequent
-    #    runs. The template is written inline (agent temp dir)
-    #    so no extra repo files are needed.
+    #    Idempotent. Creates on first run, updates on subsequent runs
     - task: AWSShellScript@1
       displayName: "Deploy CloudFront + S3 (OAC) stack"
       inputs:

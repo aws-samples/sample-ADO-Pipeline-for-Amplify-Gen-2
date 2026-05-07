@@ -41,8 +41,6 @@ parameters:
       values:
           - "react-s3-cloudfront"
           - "nextjs-sst"
-          - "nextjs-opennext-cdk"
-          - "nextjs-docker-ecs"
           - "skip-frontend"
 
     - name: runTests
@@ -94,7 +92,6 @@ stages:
     # CD Stage — Tests + Frontend Deployment
     # Depends on CI (needs amplify_outputs.json artifact)
     # Deployment strategy selected via pipeline parameter.
-    # For nextjs-sst: follows the DEPLOYMENT.md process.
     # ──────────────────────────────────────────────────────────
     - ${{ if ne(parameters.frontendDeploymentStrategy, 'skip-frontend') }}:
           - stage: CD
@@ -135,28 +132,4 @@ stages:
                         steps:
                             - template: templates/frontend/nextjs-sst.yml
 
-                - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-opennext-cdk') }}:
-                      - deployment: DeployNextJSOpenNext
-                        displayName: "Deploy Next.js App with OpenNext + CDK"
-                        ${{ if eq(parameters.runTests, true) }}:
-                            dependsOn: UnitTests
-                        condition: succeeded()
-                        environment: $(environmentName)
-                        strategy:
-                            runOnce:
-                                deploy:
-                                    steps:
-                                        - template: templates/frontend/nextjs-opennext-cdk.yml
-
-                - ${{ if eq(parameters.frontendDeploymentStrategy, 'nextjs-docker-ecs') }}:
-                      - deployment: DeployNextJSDocker
-                        displayName: "Deploy Next.js App with Docker + ECS"
-                        ${{ if eq(parameters.runTests, true) }}:
-                            dependsOn: UnitTests
-                        condition: succeeded()
-                        environment: $(environmentName)
-                        strategy:
-                            runOnce:
-                                deploy:
-                                    steps:
-                                        - template: templates/frontend/nextjs-docker-ecs.yml
+    # ──────────────────────────────────────────────────────────

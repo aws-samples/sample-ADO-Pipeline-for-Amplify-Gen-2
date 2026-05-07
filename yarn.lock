@@ -65,6 +65,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@aws-amplify/adapter-nextjs@npm:^1.6.0":
+  version: 1.7.3
+  resolution: "@aws-amplify/adapter-nextjs@npm:1.7.3"
+  dependencies:
+    aws-jwt-verify: "npm:^4.0.1"
+  peerDependencies:
+    aws-amplify: ^6.16.4
+    next: ">=13.5.0 <17.0.0"
+  checksum: 10/c605566cc114e5f4e191f3d8ac34b2acf7c51377691a5db72aaccdc253868198c113685e049157c51cf66ca89091e8ae5f3e96acffef91696ac9d00c3a8c11ac
+  languageName: node
+  linkType: hard
+
 "@aws-amplify/ai-constructs@npm:^1.5.3":
   version: 1.5.6
   resolution: "@aws-amplify/ai-constructs@npm:1.5.6"
@@ -7946,7 +7958,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@repo/backend@workspace:packages/backend":
+"@repo/backend@npm:*, @repo/backend@workspace:packages/backend":
   version: 0.0.0-use.local
   resolution: "@repo/backend@workspace:packages/backend"
   dependencies:
@@ -10500,6 +10512,13 @@ __metadata:
   peerDependencies:
     constructs: ^10.0.0
   checksum: 10/56490ac2265384f32ada5162c7e9c59ba6b8576db18b3e737766a38cecd48c1a47d5997928cfc1218aa0c54548afea544564255cb3de0551c8155c6af1469e43
+  languageName: node
+  linkType: hard
+
+"aws-jwt-verify@npm:^4.0.1":
+  version: 4.0.1
+  resolution: "aws-jwt-verify@npm:4.0.1"
+  checksum: 10/14fc7e5e055eb917821385d49e688b63f1559253dfd0454afe40aaa6d04767a3c41b37ba78b160395fde5a6a04ff73868be4556702ecb0750c78eaaba235ae72
   languageName: node
   linkType: hard
 
@@ -15642,13 +15661,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "next-app@workspace:apps/next-app"
   dependencies:
+    "@aws-amplify/adapter-nextjs": "npm:^1.6.0"
     "@next/eslint-plugin-next": "npm:^15.4.2"
+    "@repo/backend": "npm:*"
     "@repo/eslint-config": "npm:*"
     "@repo/typescript-config": "npm:*"
     "@repo/ui": "npm:*"
     "@types/node": "npm:^22.15.3"
     "@types/react": "npm:19.1.0"
     "@types/react-dom": "npm:19.1.1"
+    aws-amplify: "npm:^6.15.10"
     eslint: "npm:^9.39.0"
     next: "npm:16.0.10"
     react: "npm:^19.2.0"

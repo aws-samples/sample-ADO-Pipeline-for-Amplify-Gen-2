@@ -1,231 +1,195 @@
-# Azure DevOps Pipeline for Amplify Gen 2 Monorepo
+# Azure DevOps Pipeline — Amplify Gen 2 Full-Stack Deployment
 
-This Azure DevOps pipeline provides comprehensive CI/CD for an Amplify Gen 2 monorepo with React and Next.js applications. The pipeline supports multiple deployment strategies and environments.
+CI/CD pipeline for a Yarn workspaces monorepo with an Amplify Gen 2 backend and two frontend deployment strategies (React SPA on S3 + CloudFront, Next.js on SST Ion).
 
-## 🏗️ Architecture Overview
+## Architecture
 
 ```
-Monorepo Structure:
+Monorepo:
 ├── apps/
-│   ├── react-app/          # React SSG application
-│   └── next-app/           # Next.js SSG/SSR application
+│   ├── react-app/          # React SPA (Vite)
+│   └── next-app/           # Next.js (SSG + SSR + ISR + API routes)
 ├── packages/
-│   ├── backend/            # Amplify Gen 2 backend
-│   └── ui/                 # Shared UI components
+│   ├── backend/            # Amplify Gen 2 backend (auth + data)
+│   ├── ui/                 # Shared UI component library
+│   ├── config-eslint/      # Shared ESLint config
+│   └── config-typescript/  # Shared TS config
+├── policies/               # Scoped IAM policy documents
+├── scripts/                # Cleanup and utility scripts
 └── .azuredevops/           # Pipeline configuration
 ```
 
-### Pipeline Structure
-
-The pipeline follows the CI/CD pattern from the customer engagement. Security scan and CI run in parallel, CD depends on CI:
+### Pipeline flow
 
 ```
-┌─────────────────┐   ┌──────────────────────────────────┐
-│ Security Scan   │   │ CI Stage                         │
-│ (ASH - parallel)│   │  checkout → install → ampx deploy│
-│ dependsOn: []   │   │  → publish amplify_outputs.json  │
-└─────────────────┘   └──────────────┬───────────────────┘
-                                     │ artifact
-                                     ▼
-                      ┌──────────────────────────────────┐
-                      │ CD Stage                         │
-                      │  unit tests → frontend deploy    │
-                      │  (strategy-based)                │
-                      └──────────────────────────────────┘
+┌──────────────────────────────────┐
+│ CI Stage                         │
+│  checkout → install → ampx deploy│
+│  → publish amplify_outputs.json  │
+└──────────────┬───────────────────┘
+               │ artifact
+               ▼
+┌──────────────────────────────────┐
+│ CD Stage                         │
+│  lint + types + tests            │
+│  → frontend deploy (strategy)    │
+└──────────────────────────────────┘
 ```
 
-- **Security Scan**: ASH scan runs in parallel with CI (both `dependsOn: []`). Publishes JUnit results and security report artifacts.
-- **CI Stage**: Single job — checkout → install packages → deploy Amplify backend via `ampx pipeline-deploy` → publish `amplify_outputs.json` as artifact.
-- **CD Stage**: Depends on CI. Runs unit tests, then deploys the frontend using the selected strategy.
+- **CI Stage**: Installs dependencies, deploys the Amplify Gen 2 backend via `ampx pipeline-deploy`, and publishes `amplify_outputs.json` as a pipeline artifact.
+- **CD Stage**: Depends on CI. Runs lint, type-check, and unit tests, then deploys the frontend using the selected strategy.
 
-For the **Next.js (SST)** strategy, the CD stage follows the process defined in [DEPLOYMENT.md](DEPLOYMENT.md): download outputs → build UI + Next.js → fetch ACM certificate → `yarn deploy --stage <env>`.
+## Prerequisites
 
-## 🚀 Pipeline Features
+### Azure DevOps
 
-- **CI/CD structure with parallel security scan**: SecurityScan ‖ CI → CD
-- **Branch-based deployments**: `dev`, `staging`, `prod` branches → corresponding AWS accounts
-- **Multiple frontend deployment options**:
-    - React SSG → CloudFront + S3
-    - Next.js → SST (Serverless Stack) — follows [DEPLOYMENT.md](DEPLOYMENT.md) process
-    - Next.js → OpenNext + CDK
-    - Next.js → Docker + ECS
-- **Amplify Gen 2 backend deployment** via `ampx pipeline-deploy`
-- **ASH security scanning** with JUnit reporting
-- **Turbo-powered monorepo builds** with intelligent caching
-- **Environment-specific configurations** and variables
-- **Conditional deployments** based on pipeline parameters
+1. **Service connections** — one per environment, named `AWS-dev`, `AWS-staging`, `AWS-prod`. Each uses OIDC federation to assume a role in the target AWS account.
 
-## 📋 Prerequisites
+2. **Environments** — create `dev`, `staging`, `prod` in Azure DevOps (used by the `react-s3-cloudfront` deployment job for approval gates).
 
-### Azure DevOps Setup
+3. **Pipeline variables** (set in the Azure DevOps library or as pipeline variables):
 
-1. **Service Connections**: Create AWS service connections for each environment
-    - `AWS-dev`
-    - `AWS-staging`
-    - `AWS-prod`
+    | Variable                 | Example     | Used by       |
+    | ------------------------ | ----------- | ------------- |
+    | `NEXT_PUBLIC_AWS_REGION` | `us-east-1` | Next.js build |
 
-2. **Variable Groups**: Create environment-specific variable groups with these variables:
+### AWS account setup
 
-    ```
-    # For dev environment
-    AWS_ACCOUNT_ID_DEV=123456789012
-    CLOUDFRONT_DISTRIBUTION_ID_DEV=E1234567890123  # Optional
+Run these once per target account with admin credentials:
 
-    # For staging environment
-    AWS_ACCOUNT_ID_STAGING=123456789012
-    CLOUDFRONT_DISTRIBUTION_ID_STAGING=E1234567890123  # Optional
+```bash
+# 1. CDK bootstrap (required for Amplify backend)
+npx cdk bootstrap aws://<ACCOUNT_ID>/us-east-1
 
-    # For production environment
-    AWS_ACCOUNT_ID_PROD=123456789012
-    CLOUDFRONT_DISTRIBUTION_ID_PROD=E1234567890123  # Optional
-    ```
+# 2. SST bootstrap (happens automatically on first `sst deploy`)
+#    Verify with:
+aws ssm get-parameter --name /sst/bootstrap --region us-east-1
 
-3. **Environments**: Create deployment environments in Azure DevOps:
-    - `dev`
-    - `staging`
-    - `prod`
+# 3. Attach IAM policies to the pipeline role
+#    See policies/README.md for instructions.
+```
 
-### AWS Setup
+### IAM policies
 
-1. **IAM Roles**: Ensure the following IAM roles exist in each AWS account:
-    - `ecsTaskExecutionRole` (for ECS deployments)
+Scoped policy documents live in `policies/`. See [`policies/README.md`](../policies/README.md) for placeholder descriptions and `aws iam` commands to apply them.
 
-2. **Permissions**: AWS service connections need permissions for:
-    - Amplify (full access)
-    - S3 (create buckets, upload objects)
-    - CloudFront (create/update distributions)
-    - ECS (create clusters, services, tasks)
-    - ECR (create repositories, push images)
-    - Lambda (for SST and CDK deployments)
-    - CloudFormation (for CDK deployments)
-    - IAM (for CDK role creation)
+| Policy                        | Purpose                                                               |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `frontend-deploy-policy.json` | React S3 + CloudFront (OAC) stack                                     |
+| `sst-deploy-policy.json`      | Next.js SST Ion deploy (Lambda, CloudFront, DynamoDB, SQS, ECR, etc.) |
 
-## 🛠️ Usage
+The Amplify backend deploy uses CDK's own execution roles created during bootstrap — the pipeline role only needs `ssm:GetParameter` on `/cdk-bootstrap/*` and `sts:AssumeRole` on `cdk-*` roles.
 
-### Pipeline Parameters
+## Pipeline parameters
 
-When running the pipeline, you can configure:
+| Parameter                    | Values                                               | Default               |
+| ---------------------------- | ---------------------------------------------------- | --------------------- |
+| `frontendDeploymentStrategy` | `react-s3-cloudfront`, `nextjs-sst`, `skip-frontend` | `react-s3-cloudfront` |
+| `runTests`                   | `true` / `false`                                     | `true`                |
 
-- **Frontend Deployment Strategy**:
-    - `react-s3-cloudfront`: Deploy React app to S3 + CloudFront
-    - `nextjs-sst`: Deploy Next.js with SST
-    - `nextjs-opennext-cdk`: Deploy Next.js with OpenNext + CDK
-    - `nextjs-docker-ecs`: Deploy Next.js with Docker + ECS
-    - `skip-frontend`: Deploy backend only
+## Branch → environment mapping
 
-- **Deploy Amplify Backend**: Enable/disable backend deployment
-- **Run Tests**: Enable/disable test execution
+| Branch    | Environment | Variables file          |
+| --------- | ----------- | ----------------------- |
+| `dev`     | dev         | `variables/dev.yml`     |
+| `staging` | staging     | `variables/staging.yml` |
+| `prod`    | prod        | `variables/prod.yml`    |
+| `main`    | dev         | `variables/dev.yml`     |
 
-### Branch Strategy
-
-- **dev branch** → Deploys to dev environment
-- **staging branch** → Deploys to staging environment
-- **prod branch** → Deploys to production environment
-- **main branch** → Deploys to dev environment (default)
-
-### Manual Triggers
-
-You can manually trigger the pipeline with custom parameters through the Azure DevOps UI.
-
-## 📁 File Structure
+## File structure
 
 ```
 .azuredevops/
-├── azure-pipelines.yml           # Main pipeline — SecurityScan ‖ CI → CD
-├── DEPLOYMENT.md                 # Detailed deployment process for Amplify + Next.js (SST)
-├── variables/                    # Environment-specific variables
-│   ├── dev.yml
-│   ├── staging.yml
-│   └── prod.yml
+├── azure-pipelines.yml           # Main pipeline definition
+├── README.md                     # This file
+├── variables/
+│   ├── dev.yml                   # Dev environment variables
+│   ├── staging.yml               # Staging environment variables
+│   └── prod.yml                  # Production environment variables
 └── templates/
-    ├── build/                    # Build and test templates
-    │   ├── setup-build.yml       # Node.js setup, Yarn install, caching
-    │   ├── run-tests.yml         # Lint, type-check, unit tests
-    │   └── create-artifacts.yml  # Build all packages, publish artifacts
+    ├── build/
+    │   ├── setup-build.yml       # Node.js + Yarn install + caching
+    │   └── run-tests.yml         # Lint, type-check, unit tests
     ├── backend/
-    │   └── amplify-deploy.yml    # Deploy Amplify backend + publish amplify_outputs.json
-    └── frontend/                 # Frontend deployment templates (CD stage)
-        ├── react-s3-cloudfront.yml   # React → S3 + CloudFront
-        ├── nextjs-sst.yml            # Next.js → SST (follows DEPLOYMENT.md)
-        ├── nextjs-opennext-cdk.yml   # Next.js → OpenNext + CDK
-        └── nextjs-docker-ecs.yml     # Next.js → Docker + ECS
+    │   └── amplify-deploy.yml    # ampx pipeline-deploy + publish artifact
+    └── frontend/
+        ├── react-s3-cloudfront.yml   # Private S3 + CloudFront (OAC) via CFN
+        └── nextjs-sst.yml            # Next.js SSR via SST Ion
 ```
 
-## 🔧 Configuration
+## Frontend deployment strategies
 
-### Environment Variables
+### React → S3 + CloudFront (OAC)
 
-Each environment file (`.azuredevops/variables/{env}.yml`) contains:
+Deploys the Vite-built React SPA to a private S3 bucket fronted by CloudFront with Origin Access Control. Infrastructure is managed by an inline CloudFormation template deployed via `aws cloudformation deploy`.
 
-- `environmentName`: Environment identifier
-- `awsAccountId`: Target AWS account ID
-- `amplifyAppName`: Amplify application name
-- `s3BucketName`: S3 bucket for static hosting (React strategy)
-- `cloudFrontDistributionId`: CloudFront distribution ID (React strategy, optional)
-- `ecsClusterName`: ECS cluster name (Docker strategy)
-- `ecsServiceName`: ECS service name (Docker strategy)
-- `cdkStackName`: CDK stack name (OpenNext strategy)
-- `sstAppName`: SST application name (SST strategy)
-- `sstDomainName`: Custom domain for SST deployment (SST strategy, optional — leave empty to skip)
+Key characteristics:
 
-### Customization
+- Bucket stays private (Block Public Access enabled).
+- CloudFront reads via OAC; bucket policy trusts only the distribution.
+- Managed `SecurityHeadersPolicy` adds HSTS, X-Content-Type-Options, etc.
+- Versioning + lifecycle rules for cost control.
+- SPA fallback: 403/404 → `/index.html`.
 
-1. **Add new environments**: Create new variable files and update the main pipeline
-2. **Modify deployment strategies**: Update the respective template files
-3. **Add new applications**: Extend the build artifacts and deployment templates
-4. **Custom domain setup**: Configure domain variables for SST and CDK deployments
+### Next.js → SST Ion
 
-## 🧪 Testing
+Deploys the full Next.js app (SSG + SSR + ISR + API routes + image optimization) via SST Ion. SST provisions:
 
-The pipeline includes comprehensive testing:
+- S3 (static assets + ISR cache)
+- CloudFront (CDN)
+- Lambda (SSR server function + image optimization + warmer)
+- DynamoDB (ISR revalidation table)
+- SQS (revalidation event queue)
+- CloudFront KeyValueStore (routing table)
+- ECR (container image for the server function)
 
-- **Linting**: ESLint across all packages
-- **Type checking**: TypeScript validation
-- **Unit tests**: Jest/Vitest test execution
-- **Test reporting**: JUnit XML and coverage reports
+## Environment variables
 
-## 🔍 Monitoring
+Each `variables/<env>.yml` file defines:
 
-### Pipeline Monitoring
+| Variable                   | Description                                                 |
+| -------------------------- | ----------------------------------------------------------- |
+| `environmentName`          | `dev` / `staging` / `prod`                                  |
+| `awsAccountId`             | Target AWS account ID                                       |
+| `amplifyAppName`           | Amplify app name                                            |
+| `s3BucketName`             | S3 bucket for React frontend                                |
+| `cloudFrontDistributionId` | (Legacy, unused — distribution is now managed by CFN stack) |
+| `ecsClusterName`           | (Unused — ECS strategy removed)                             |
+| `ecsServiceName`           | (Unused — ECS strategy removed)                             |
+| `cdkStackName`             | (Unused — OpenNext strategy removed)                        |
+| `sstAppName`               | SST app name                                                |
+| `sstDomainName`            | Custom domain (empty = use CloudFront default)              |
 
-- Azure DevOps provides built-in pipeline monitoring
-- View logs, artifacts, and test results in the pipeline interface
-- Set up notifications for pipeline failures
+## Cleanup
 
-### Application Monitoring
+A unified cleanup script at `scripts/cleanup.sh` tears down all deployed resources:
 
-- **S3 + CloudFront**: Monitor via AWS CloudWatch
-- **SST**: Built-in monitoring and logging
-- **CDK**: CloudWatch integration for Lambda and other resources
-- **ECS**: Task and service monitoring in ECS console
+```bash
+# Preview (dry-run, no changes)
+./scripts/cleanup.sh dev all
 
-## 🚨 Troubleshooting
+# Delete specific targets
+./scripts/cleanup.sh dev backend --force
+./scripts/cleanup.sh dev react --force
+./scripts/cleanup.sh dev nextjs-sst --force
+```
 
-### Common Issues
+See the script header for full usage and prerequisites.
 
-1. **AWS Permissions**: Ensure service connections have adequate permissions
-2. **Variable Configuration**: Verify all required variables are set correctly
-3. **Amplify App Conflicts**: Check for existing Amplify apps with same names
-4. **Docker Issues**: Ensure build agents have Docker installed
-5. **CDK Bootstrap**: CDK environments may need bootstrapping
+## Troubleshooting
 
-### Debugging
+| Symptom                                          | Cause                                                     | Fix                                                                            |
+| ------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `FileConventionError: Amplify Backend not found` | `ampx` running from wrong directory                       | The template `cd`s into `packages/backend/` — verify the path exists           |
+| `BootstrapDetectionError` / SSM `AccessDenied`   | CDK not bootstrapped or role lacks SSM read               | Run `cdk bootstrap` + attach CDK policy                                        |
+| `esbuild` bundle failure                         | `esbuild` not in root workspace                           | `esbuild` should be in root `package.json`                            |
+| `sharp` / `node-gyp` failure during SST deploy   | OpenNext image-optimization bundler needs native binaries | `imageOptimization.staticEtag: true` in `sst.config.ts` uses prebuilt binaries |
+| `Artifact not found` in CD stage                 | CI stage didn't publish the artifact                      | Backend always deploys; check CI stage logs                                |
+| CloudFront `AccessDenied` (XML error page)       | Objects missing from S3 bucket                            | Check `aws s3 ls` — likely an `s3 sync` filter-order bug                |
 
-- Check pipeline logs for detailed error messages
-- Verify AWS resource creation in respective AWS consoles
-- Use Azure DevOps variable debugging to inspect runtime values
+## Resources
 
-## 📚 Additional Resources
-
-- [AWS Amplify Gen 2 Documentation](https://docs.amplify.aws/)
-- [SST Documentation](https://docs.sst.dev/)
-- [AWS CDK Documentation](https://docs.aws.amazon.com/cdk/)
-- [OpenNext Documentation](https://open-next.js.org/)
-- [Azure DevOps Documentation](https://docs.microsoft.com/azure/devops/)
-
-## 🤝 Contributing
-
-1. Test changes in a feature branch
-2. Update documentation for any new features
-3. Ensure all deployment strategies are tested
-4. Follow Azure DevOps YAML best practices
+- [AWS Amplify Gen 2 docs](https://docs.amplify.aws/)
+- [SST Ion docs](https://sst.dev/docs)
+- [Azure DevOps YAML schema](https://docs.microsoft.com/azure/devops/pipelines/yaml-schema)
+- [CloudFront Origin Access Control](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html)

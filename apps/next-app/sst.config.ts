@@ -23,12 +23,24 @@ export default $config({
 		};
 	},
 	async run() {
+		// Secret bound to the SSR Lambda. Set in each stage with:
+		//   npx sst secret set RevalidateSecret <value> --stage dev
+		// Falls back to a dev-friendly default if unset so `yarn dev`
+		// keeps working locally.
+		const revalidateSecret = new sst.Secret(
+			"RevalidateSecret",
+			"local-dev-secret"
+		);
+
 		new sst.aws.Nextjs("NextApp", {
 			path: ".",
 			imageOptimization: {
 				// Use prebuilt sharp binaries so the deploy agent does not
 				// need a C/C++ toolchain to recompile native bindings.
 				staticEtag: true,
+			},
+			environment: {
+				REVALIDATE_SECRET: revalidateSecret.value,
 			},
 			transform: {
 				cdn: (args) => {
