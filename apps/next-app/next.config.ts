@@ -6,7 +6,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const nextConfig: NextConfig = {
 	typescript: {
-		ignoreBuildErrors: true,
+		ignoreBuildErrors: false,
 	},
 	// Monorepo: include the workspace root when tracing so the
 	// standalone build carries packages/backend/amplify_outputs.json.

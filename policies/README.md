@@ -32,11 +32,16 @@ aws iam attach-role-policy \
 
 Before applying the custom policy files, replace these placeholders:
 
-| Placeholder            | Description                                        | Example        |
-| ---------------------- | -------------------------------------------------- | -------------- |
-| `<ACCOUNT_ID>`         | Target AWS account ID                              | `123456789012` |
-| `<STACK_NAME_PREFIX>`  | CloudFormation stack name prefix matching your app | `my-app`       |
-| `<BUCKET_NAME_PREFIX>` | S3 bucket name prefix matching your app            | `my-app`       |
+| Placeholder            | Description                                                       | Example                                                         |
+| ---------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| `<ACCOUNT_ID>`         | Target AWS account ID                                             | `123456789012`                                                  |
+| `<STACK_NAME_PREFIX>`  | CloudFormation stack name prefix matching your app                | `my-app`                                                        |
+| `<BUCKET_NAME_PREFIX>` | S3 bucket name prefix matching your app                           | `my-app`                                                        |
+
+> **Note (sst-deploy-policy.json only):** The `SstIamRoleManagement` statement
+> references `SstPermissionsBoundary`. You must create this policy in the target
+> account before the pipeline can create IAM roles. See the "SST permissions boundary"
+> section in the root README for guidance.
 
 ## Custom policy files
 
@@ -84,9 +89,19 @@ aws iam create-policy-version \
 - **`sst-deploy-policy.json`**: SST bootstrap resources (SSM, S3, ECR)
   are scoped to the `sst-*` naming convention SST uses. The
   `SstAppInfraReadWrite` statement uses `Resource: "*"` because SST
-  generates resource names dynamically per stage. `iam:PassRole` is
-  constrained via `iam:PassedToService` to only the services SST
-  passes roles to (Lambda, Edge Lambda, CloudFront, EventBridge).
+  generates resource names dynamically per stage. IAM role management
+  (`SstIamRoleManagement`) is scoped to `arn:aws:iam::<ACCOUNT_ID>:role/sst-*`
+  and requires a permissions boundary (`SstPermissionsBoundary`) to
+  prevent privilege escalation. `iam:PassRole` is constrained to
+  `sst-*` roles and limited via `iam:PassedToService` to Lambda, Edge
+  Lambda, CloudFront, and EventBridge.
+
+  **Important:** You must create the `SstPermissionsBoundary` policy in
+  each target account before attaching the SST deploy policy. This
+  boundary caps what SST-created roles (Lambda execution roles) can do.
+  A minimal boundary should allow: DynamoDB CRUD, S3 read/write on app
+  buckets, SQS send/receive, CloudWatch Logs write, and SSM parameter
+  read — while denying IAM write and infrastructure-level actions.
 
 ## Summary: one-time setup commands
 

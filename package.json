@@ -30,7 +30,7 @@
 	],
 	"version": "1.0.0",
 	"main": "index.js",
-	"repository": "git@ssh.code.aws.dev:personal_projects/alias_n/nrttk/ado-pipeline-for-amplify-gen-2.git",
-	"author": "nrttk <nrttk@amazon.com>",
+	"repository": "",
+	"author": "",
 	"license": "MIT"
 }

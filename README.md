@@ -180,6 +180,52 @@ See [`scripts/README.md`](scripts/README.md) for full documentation.
 5. Configure Azure DevOps service connections and environments.
 6. Push to `dev` to trigger the first deployment.
 
+## Production hardening
+
+The pipeline deploys a secure baseline, but production environments should add the following:
+
+### AWS WAF
+
+Attach an AWS WAF WebACL to each CloudFront distribution to protect against common exploits (SQL injection, XSS, bot traffic). Use the AWS Managed Rules core rule set as a starting point:
+
+```bash
+# Create a WebACL and associate it with the distribution
+aws wafv2 create-web-acl \
+  --name "<app>-<env>-waf" \
+  --scope CLOUDFRONT \
+  --region us-east-1 \
+  --default-action Allow={} \
+  --rules file://waf-rules.json \
+  --visibility-config SampledRequestsEnabled=true,CloudWatchMetricsEnabled=true,MetricName=<app>-<env>
+```
+
+For the React strategy, add a `WebACLId` property to the CloudFront `DistributionConfig` in the CloudFormation template. For the SST strategy, use the `transform.cdn` hook in `sst.config.ts` to attach the WebACL ARN.
+
+### Access logging
+
+Enable logging to support incident investigation and compliance:
+
+- **CloudFront standard logging**: Enable in the distribution settings, writing logs to a dedicated S3 bucket with a `logs/` prefix.
+- **S3 server access logging**: Enable on the origin bucket, targeting a separate logging bucket (not the origin bucket itself to avoid recursive logging).
+
+For the React strategy, add these to the CloudFormation template:
+
+```yaml
+# On the Distribution
+Logging:
+  Bucket: !GetAtt LogBucket.DomainName
+  Prefix: cloudfront/
+
+# On the OriginBucket
+LoggingConfiguration:
+  DestinationBucketName: !Ref LogBucket
+  LogFilePrefix: s3-access/
+```
+
+### SST permissions boundary
+
+The SST deploy policy requires a permissions boundary (`SstPermissionsBoundary`) to be created in each target account. This boundary should cap the privileges that SST-created Lambda execution roles can assume. A minimal boundary allows the actions Lambda functions need (DynamoDB, S3, SQS, CloudWatch Logs, SSM read) while denying IAM write and destructive infrastructure actions.
+
 ## Resources
 
 - [AWS Amplify Gen 2](https://docs.amplify.aws/)

@@ -4,11 +4,12 @@ import { NextResponse } from "next/server";
 /**
  * On-demand revalidation endpoint.
  *
- * POST /api/revalidate?path=/posts&secret=<token>
+ * POST /api/revalidate?path=/posts
+ * Authorization: Bearer <token>
  *
- * The secret must match the REVALIDATE_SECRET env var set on the
- * Next.js server function (configure it in sst.config.ts via
- * `environment`). Skipping the secret returns 401.
+ * The bearer token must match the REVALIDATE_SECRET env var set on
+ * the Next.js server function (configure it in sst.config.ts via
+ * `environment`). Missing or invalid token returns 401.
  *
  * This exists to showcase the API-routes path through SST's SSR
  * Lambda. For real production use you would also validate the
@@ -17,10 +18,14 @@ import { NextResponse } from "next/server";
 export async function POST(request: Request) {
 	const { searchParams } = new URL(request.url);
 	const path = searchParams.get("path");
-	const secret = searchParams.get("secret");
 
 	const expected = process.env.REVALIDATE_SECRET;
-	if (!expected || secret !== expected) {
+	const authHeader = request.headers.get("authorization");
+	const token = authHeader?.startsWith("Bearer ")
+		? authHeader.slice(7)
+		: null;
+
+	if (!expected || token !== expected) {
 		return NextResponse.json(
 			{ revalidated: false, error: "unauthorized" },
 			{
@@ -54,6 +59,7 @@ export async function POST(request: Request) {
 
 export async function GET() {
 	return NextResponse.json({
-		usage: "POST /api/revalidate?path=<path>&secret=<token>",
+		usage:
+			'POST /api/revalidate?path=<path> with header "Authorization: Bearer <token>"',
 	});
 }

@@ -16,7 +16,6 @@ steps:
     # ── 1. Checkout ─────────────────────────────────────────────
     - checkout: self
       fetchDepth: 0
-      persistCredentials: true
 
     # ── 2. Install dependencies ─────────────────────────────────
     - template: ../build/setup-build.yml

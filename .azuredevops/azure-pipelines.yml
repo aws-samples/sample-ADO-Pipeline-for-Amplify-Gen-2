@@ -82,7 +82,6 @@ stages:
             steps:
                 - checkout: self
                   fetchDepth: 0
-                  persistCredentials: true
 
                 - template: templates/build/setup-build.yml
 

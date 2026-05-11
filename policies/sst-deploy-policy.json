@@ -83,19 +83,6 @@
 				"lambda:*",
 				"dynamodb:*",
 
-				"iam:GetRole",
-				"iam:CreateRole",
-				"iam:DeleteRole",
-				"iam:AttachRolePolicy",
-				"iam:DetachRolePolicy",
-				"iam:PutRolePolicy",
-				"iam:DeleteRolePolicy",
-				"iam:GetRolePolicy",
-				"iam:ListRolePolicies",
-				"iam:ListAttachedRolePolicies",
-				"iam:TagRole",
-				"iam:UntagRole",
-
 				"logs:CreateLogGroup",
 				"logs:DeleteLogGroup",
 				"logs:DescribeLogGroups",
@@ -157,10 +144,45 @@
 			"Resource": "*"
 		},
 		{
+			"Sid": "SstIamRoleManagement",
+			"Effect": "Allow",
+			"Action": [
+				"iam:GetRole",
+				"iam:CreateRole",
+				"iam:DeleteRole",
+				"iam:AttachRolePolicy",
+				"iam:DetachRolePolicy",
+				"iam:PutRolePolicy",
+				"iam:DeleteRolePolicy",
+				"iam:GetRolePolicy",
+				"iam:ListRolePolicies",
+				"iam:ListAttachedRolePolicies",
+				"iam:TagRole",
+				"iam:UntagRole"
+			],
+			"Resource": "arn:aws:iam::<ACCOUNT_ID>:role/sst-*",
+			"Condition": {
+				"StringEquals": {
+					"iam:PermissionsBoundary": "arn:aws:iam::<ACCOUNT_ID>:policy/SstPermissionsBoundary"
+				}
+			}
+		},
+		{
+			"Sid": "SstIamRoleReadOnly",
+			"Effect": "Allow",
+			"Action": [
+				"iam:GetRole",
+				"iam:GetRolePolicy",
+				"iam:ListRolePolicies",
+				"iam:ListAttachedRolePolicies"
+			],
+			"Resource": "arn:aws:iam::<ACCOUNT_ID>:role/sst-*"
+		},
+		{
 			"Sid": "SstPassRoleToAwsServices",
 			"Effect": "Allow",
 			"Action": "iam:PassRole",
-			"Resource": "*",
+			"Resource": "arn:aws:iam::<ACCOUNT_ID>:role/sst-*",
 			"Condition": {
 				"StringEquals": {
 					"iam:PassedToService": [
