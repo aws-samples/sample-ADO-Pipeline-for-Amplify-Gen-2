@@ -4,6 +4,10 @@ A reference pattern for deploying full-stack AWS Amplify Gen 2 applications from
 
 ## Architecture
 
+![ADO Pipeline for Amplify Gen 2 Architecture](ARCHITECTURE.png)
+
+### Pipeline flow
+
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │                        Azure DevOps Pipeline                     │
