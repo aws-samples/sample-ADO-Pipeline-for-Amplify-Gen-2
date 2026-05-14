@@ -12,9 +12,13 @@ type Product = {
 	userId: number;
 };
 
+function isValidId(id: string): boolean {
+	return /^\d+$/.test(id);
+}
+
 async function getProduct(id: string): Promise<Product | null> {
 	const res = await fetch(
-		`https://jsonplaceholder.typicode.com/posts/${id}`,
+		`https://jsonplaceholder.typicode.com/posts/${encodeURIComponent(id)}`,
 		{
 			cache: "no-store",
 		}
@@ -30,6 +34,7 @@ export async function generateMetadata({
 	params: Promise<{ id: string }>;
 }) {
 	const { id } = await params;
+	if (!isValidId(id)) return { title: "Not found" };
 	const product = await getProduct(id);
 	return {
 		title: product ? `${product.title} | Products` : "Not found",
@@ -42,6 +47,7 @@ export default async function ProductDetail({
 	params: Promise<{ id: string }>;
 }) {
 	const { id } = await params;
+	if (!isValidId(id)) notFound();
 	const product = await getProduct(id);
 	if (!product) notFound();
 

@@ -32,7 +32,7 @@
 	"main": "index.js",
 	"repository": "",
 	"author": "",
-	"license": "MIT",
+	"license": "MIT-0",
 	"resolutions": {
 		"handlebars": "4.7.10",
 		"fast-xml-parser": "5.7.0",

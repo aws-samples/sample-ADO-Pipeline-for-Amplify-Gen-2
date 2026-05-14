@@ -7,9 +7,15 @@ export const revalidate = 60;
 
 type Post = { id: number; title: string; body: string };
 
+function parsePostId(slug: string): string | null {
+	const id = slug.split("-")[0];
+	if (!id || !/^\d+$/.test(id)) return null;
+	return id;
+}
+
 async function getPost(id: string): Promise<Post | null> {
 	const res = await fetch(
-		`https://jsonplaceholder.typicode.com/posts/${id}`,
+		`https://jsonplaceholder.typicode.com/posts/${encodeURIComponent(id)}`,
 		{
 			next: { revalidate: 60 },
 		}
@@ -39,7 +45,8 @@ export async function generateMetadata({
 	params: Promise<{ slug: string }>;
 }) {
 	const { slug } = await params;
-	const id = slug.split("-")[0];
+	const id = parsePostId(slug);
+	if (!id) return { title: "Not found" };
 	const post = await getPost(id);
 	return {
 		title: post ? `${post.title} | Posts` : "Not found",
@@ -52,7 +59,8 @@ export default async function PostDetail({
 	params: Promise<{ slug: string }>;
 }) {
 	const { slug } = await params;
-	const id = slug.split("-")[0];
+	const id = parsePostId(slug);
+	if (!id) notFound();
 	const post = await getPost(id);
 	if (!post) notFound();
 

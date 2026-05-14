@@ -1,13 +1,13 @@
 # Next.js App
 
-Full-featured Next.js application demonstrating SSG, SSR, ISR, and API routes. Deployed to AWS via SST Ion (CloudFront + Lambda + S3 + DynamoDB).
+Full-featured Next.js application demonstrating SSG, SSR, ISR, and API routes. Deployed to AWS via SST Ion (Amazon CloudFront + AWS Lambda + Amazon S3 + Amazon DynamoDB).
 
 ## Tech stack
 
 - **Next.js 16** (App Router)
 - **SST Ion v4** for AWS deployment
 - **@repo/ui** shared component library
-- **@repo/backend** Amplify Gen 2 backend (auth + data)
+- **@repo/backend** AWS Amplify Gen 2 backend (auth + data)
 - **aws-amplify** + **@aws-amplify/adapter-nextjs** for server/client data access
 
 ## Getting started

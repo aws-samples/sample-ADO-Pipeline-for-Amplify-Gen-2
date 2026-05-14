@@ -10,8 +10,8 @@ The pipeline role needs three policies attached:
 
 | Policy                        | Type               | Purpose                                                                                                                                                                                 |
 | ----------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AdministratorAccess-Amplify` | AWS-managed        | Amplify Gen 2 backend deployment via `ampx pipeline-deploy` (includes CDK execution role assumption, SSM bootstrap read, CloudFormation, AppSync, Cognito, DynamoDB, Lambda, IAM, etc.) |
-| `frontend-deploy-policy.json` | Custom (this repo) | React S3 + CloudFront (OAC) stack deployment                                                                                                                                            |
+| `AdministratorAccess-Amplify` | AWS-managed        | AWS Amplify Gen 2 backend deployment via `ampx pipeline-deploy` (includes CDK execution role assumption, SSM bootstrap read, AWS CloudFormation, AWS AppSync, Amazon Cognito, Amazon DynamoDB, AWS Lambda, IAM, etc.) |
+| `frontend-deploy-policy.json` | Custom (this repo) | React Amazon S3 + Amazon CloudFront (OAC) stack deployment                                                                                                                                            |
 | `sst-deploy-policy.json`      | Custom (this repo) | Next.js SST Ion deployment                                                                                                                                                              |
 
 > **CDK bootstrap** is a one-time operation run manually with admin credentials

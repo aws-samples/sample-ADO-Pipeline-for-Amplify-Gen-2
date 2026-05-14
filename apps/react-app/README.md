@@ -1,13 +1,13 @@
 # React App
 
-Single-page React application built with Vite. Deployed to a private S3 bucket fronted by CloudFront with Origin Access Control (OAC).
+Single-page React application built with Vite. Deployed to a private Amazon S3 bucket fronted by Amazon CloudFront with Origin Access Control (OAC).
 
 ## Tech stack
 
 - **React 18** with TypeScript
 - **Vite** for dev server and production builds
 - **@repo/ui** shared component library (CounterButton, Link)
-- **Amplify JS** for connecting to the Amplify Gen 2 backend (auth + data)
+- **AWS Amplify JS** for connecting to the AWS Amplify Gen 2 backend (auth + data)
 
 ## Getting started
 

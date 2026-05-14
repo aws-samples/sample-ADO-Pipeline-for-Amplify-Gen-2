@@ -1,6 +1,6 @@
 # Azure DevOps Pipeline for AWS Amplify Gen 2
 
-A reference pattern for deploying full-stack AWS Amplify Gen 2 applications from Azure DevOps. The monorepo includes an Amplify backend (auth + data), a React SPA, and a Next.js app with SSG/SSR/ISR/API routes — deployed via two production-ready frontend strategies.
+A reference pattern for deploying full-stack AWS Amplify Gen 2 applications from Azure DevOps. The monorepo includes an Amplify backend (Amazon Cognito auth + AWS AppSync data), a React SPA, and a Next.js app with SSG/SSR/ISR/API routes — deployed via two production-ready frontend strategies.
 
 ## Architecture
 
@@ -29,7 +29,7 @@ A reference pattern for deploying full-stack AWS Amplify Gen 2 applications from
 │                                                                  │
 │  Amplify Backend              React Frontend     Next.js Frontend│
 │  ┌──────────────────┐         ┌──────────────┐  ┌──────────────┐ │
-│  │ Cognito (auth)   │         │ S3 (private) │  │ Lambda (SSR) │ │
+│  │ Cognito (auth)   │         │ Amazon S3    │  │ Lambda (SSR) │ │
 │  │ AppSync (API)    │         │ CloudFront   │  │ CloudFront   │ │
 │  │ DynamoDB (data)  │         │ OAC          │  │ DynamoDB     │ │
 │  └──────────────────┘         └──────────────┘  │ SQS / ECR    │ │
@@ -60,8 +60,8 @@ A reference pattern for deploying full-stack AWS Amplify Gen 2 applications from
 
 | Strategy              | App              | Infrastructure                                       | Use case                                                   |
 | --------------------- | ---------------- | ---------------------------------------------------- | ---------------------------------------------------------- |
-| `react-s3-cloudfront` | `apps/react-app` | Private S3 + CloudFront (OAC) via CloudFormation     | Static SPA, no server-side rendering                       |
-| `nextjs-sst`          | `apps/next-app`  | SST Ion (Lambda + CloudFront + DynamoDB + SQS + ECR) | Full Next.js with SSR, ISR, API routes, image optimization |
+| `react-s3-cloudfront` | `apps/react-app` | Private Amazon S3 + Amazon CloudFront (OAC) via AWS CloudFormation | Static SPA, no server-side rendering                       |
+| `nextjs-sst`          | `apps/next-app`  | SST Ion (AWS Lambda + Amazon CloudFront + Amazon DynamoDB + Amazon SQS + Amazon ECR) | Full Next.js with SSR, ISR, API routes, image optimization |
 
 ## Getting started
 

@@ -1,6 +1,6 @@
-# Azure DevOps Pipeline — Amplify Gen 2 Full-Stack Deployment
+# Azure DevOps Pipeline — AWS Amplify Gen 2 Full-Stack Deployment
 
-CI/CD pipeline for a Yarn workspaces monorepo with an Amplify Gen 2 backend and two frontend deployment strategies (React SPA on S3 + CloudFront, Next.js on SST Ion).
+CI/CD pipeline for a Yarn workspaces monorepo with an AWS Amplify Gen 2 backend and two frontend deployment strategies (React SPA on Amazon S3 + Amazon CloudFront, Next.js on SST Ion).
 
 ## Architecture
 
@@ -184,7 +184,7 @@ See the script header for full usage and prerequisites.
 | `BootstrapDetectionError` / SSM `AccessDenied`   | CDK not bootstrapped or role lacks SSM read               | Run `cdk bootstrap` + attach CDK policy                                        |
 | `esbuild` bundle failure                         | `esbuild` not in root workspace                           | `esbuild` should be in root `package.json`                            |
 | `sharp` / `node-gyp` failure during SST deploy   | OpenNext image-optimization bundler needs native binaries | `imageOptimization.staticEtag: true` in `sst.config.ts` uses prebuilt binaries |
-| `Artifact not found` in CD stage                 | CI stage didn't publish the artifact                      | Backend always deploys; check CI stage logs                                |
+| `Artifact not found` in CD stage                 | CI stage didn't publish the artifact                      | The backend deploys in every pipeline run; check CI stage logs              |
 | CloudFront `AccessDenied` (XML error page)       | Objects missing from S3 bucket                            | Check `aws s3 ls` — likely an `s3 sync` filter-order bug                |
 
 ## Resources

@@ -276,7 +276,7 @@ steps:
 
               # HTML + amplify_outputs.json are the only short-cache
               # objects that need active invalidation; hashed assets
-              # are content-addressed and never collide. Scoping the
+              # are content-addressed and unlikely to collide. Scoping the
               # invalidation keeps it free (first 1,000 paths/month)
               # and avoids blowing away cached bundle chunks.
               echo "Invalidating CloudFront distribution: $(resolvedDistributionId)"
